@@ -1,38 +1,42 @@
-# GEOFRONT
+# uConsole tools
 
-Run ./geofront in a Linux terminal. Use 60 columns by 18 rows or larger.
-Navigate with arrows and Enter or use 1–9 and 0 for settings. Esc returns
-home and Ctrl+Q exits. F1–F10 also work if your terminal forwards them.
+Independent utilities for the ClockworkPi uConsole. Each tool lives under
+[`tools/`](tools/) with its own setup instructions, dependencies and tests.
+Install only the tools you want.
 
-## CM4 installation
+## Catalog
 
-On Raspberry Pi OS with Python 3.9+ run
+| Tool | Purpose | Requirements |
+| --- | --- | --- |
+| [GEOFRONT](tools/geofront/) | Keyboard-driven terminal dashboard for WiFi, system readings, SSH, file transfers and field notes | Linux, Python 3.9+, 60×18 terminal |
 
-    sudo apt install git python3-venv iproute2 openssh-client
-    git clone https://github.com/DeadPixelZer0/uconsole.git geofront
-    cd geofront
-    ./install.sh
-    ./geofront
+## Getting started
 
-Installation needs internet. Packet Lab optionally uses capinfos from
-wireshark-common for capture metadata. No capture privileges are needed.
-Offline panels work without a network after installation. WiFi depends on
-/proc/net/wireless. Battery requires a Linux power_supply capacity reading.
-Eco mode reduces sensor polling from every two seconds to every ten.
+Clone the collection once, then follow the README in the tool's directory.
 
-Use absolute paths or ~/ for files. SSH uses your normal OpenSSH configuration.
-Send File previews the destination on Enter. Press Enter again to send or Esc to cancel.
-Example input is user@host "/home/pi/my report.txt". A same-name file can
-be overwritten. Use only trusted destinations.
+```sh
+git clone https://github.com/DeadPixelZer0/uconsole.git
+cd uconsole/tools/geofront
+```
 
-Notes are plain text in ~/.local/share/geofront/notes.txt. Avoid secrets.
-Put text references in ~/.local/share/geofront/docs/ for offline search.
-HAR summary reads local files up to 32 MiB and shows host and status counts.
-Customize plugins.py with trusted Python functions. Run tests with
-.venv/bin/python test_deck.py.
+If you already have the original GEOFRONT checkout, run these commands from
+its root to switch to the new layout.
 
-The dashboard shows WiFi receive and transmit rates from Linux interface
-counters. F2 keeps the last 42 samples for the active interface. Missing
-readings appear as dots and are excluded from min, average and max.
-F10 changes the sampling interval. Compact mode activates below 24 rows.
-Unsubmitted text stays in memory while switching panels, until exit.
+```sh
+git pull --ff-only
+cd tools/geofront
+./install.sh
+./geofront
+```
+
+Existing notes and reference files stay in `~/.local/share/geofront/`.
+
+## Adding a tool
+
+1. Create `tools/<name>/` using a short lowercase name with hyphens if needed.
+2. Keep the source, launcher, installer, assets and tests together in that directory.
+3. Include a README covering hardware, dependencies, setup, usage and a quick test.
+4. Ignore generated files locally and store user data outside the checkout.
+5. Add a row to the catalog linking to the tool's directory.
+
+Reserve the repository root for collection-wide documentation and configuration.
