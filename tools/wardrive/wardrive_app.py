@@ -434,30 +434,43 @@ class WardriveApp(App[None]):
 
     # ------------------------------------------------------------------ tick / capture
 
-    @work(thread=True, exclusive=True)
-    def toggle_capture_worker(self) -> None:
-        if self.capturing:
-            self.kismet.stop()
-            self.call_from_thread(self._on_capture_stopped)
-        else:
-            status = self.kismet.start()
-            if status.ready:
-                self.session_id = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
-                self.call_from_thread(self._on_capture_started)
+    def _toggle_capture(self) -> None:
+        try:
+            if self.capturing:
+                try:
+                    self.kismet.stop()
+                finally:
+                    self.call_from_thread(self._on_capture_stopped)
             else:
-                msg = status.error or "Kismet failed to start; see Logs panel"
-                self.call_from_thread(lambda: self._log_upload(f"[red]{escape(msg)}[/]"))
+                status = self.kismet.start()
+                if status.ready:
+                    self.session_id = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
+                    self.call_from_thread(self._on_capture_started)
+                else:
+                    msg = status.error or "Kismet failed to start; see Logs panel"
+                    self.call_from_thread(lambda m=msg: self._log_upload(f"[red]{escape(m)}[/]"))
+                    self.call_from_thread(self._refresh_statusbar)
+        except Exception as exc:
+            self.call_from_thread(lambda e=exc: self._log_upload(f"[red]Capture error: {escape(str(e))}[/]"))
+            self.call_from_thread(self._refresh_statusbar)
+        finally:
+            self.call_from_thread(lambda: setattr(self, "_capture_busy", False))
 
     def _on_capture_started(self) -> None:
         self.capturing = True
+        self._capture_busy = False
         self._stop_gps_reader()
         self._update_nav("s", "STOP CAPTURE")
         self._refresh_statusbar()
         self._log_upload("[bold $success]Capture started[/] (Kismet: Wi-Fi + BT + GPS)")
-        self.query_one("#kismet-log", RichLog).write("[bold $success]=== capture started ===[/]")
+        try:
+            self.query_one("#kismet-log", RichLog).write("[bold $success]=== capture started ===[/]")
+        except Exception:
+            pass
 
     def _on_capture_stopped(self) -> None:
         self.capturing = False
+        self._capture_busy = False
         self._update_nav("s", "START CAPTURE")
         self._refresh_statusbar()
         self._maybe_start_gps_reader()
@@ -473,12 +486,11 @@ class WardriveApp(App[None]):
 
     def _tick(self) -> None:
         if self.capturing:
-            self.run_worker(self._poll_kismet(), exclusive=True, thread=True)
+            self.run_worker(self._poll_kismet, exclusive=True, thread=True, group="poll")
         else:
             self._refresh_statusbar()
             self._render_gps_info()
 
-    @work(thread=True)
     def _poll_kismet(self) -> None:
         client = self.kismet.client
         try:
@@ -742,8 +754,10 @@ class WardriveApp(App[None]):
 
     # ------------------------------------------------------------------ actions
 
-    @work(thread=True)
     def export_csv_worker(self, upload_targets: list[str] | None = None) -> None:
+        self.run_worker(lambda: self._export_csv(upload_targets), thread=True, group="export")
+
+    def _export_csv(self, upload_targets: list[str] | None = None) -> None:
         devices = self.store.devices(limit=100000)
         gps_lat = self.gps.latitude
         gps_lon = self.gps.longitude
@@ -781,8 +795,13 @@ class WardriveApp(App[None]):
             pass
 
     def action_toggle_capture(self) -> None:
+        if getattr(self, "_capture_busy", False) and not self.capturing:
+            self._log_upload("[yellow]Capture start already in progress...[/]")
+            return
+        self._capture_busy = True
         self.query_one("#statusbar", Static).update("Starting/stopping Kismet...")
-        self.toggle_capture_worker()
+        # allow stop to run even if a start is in-flight
+        self.run_worker(self._toggle_capture, thread=True, exclusive=False, group="capture")
 
     def action_export_csv(self) -> None:
         self.export_csv_worker()
