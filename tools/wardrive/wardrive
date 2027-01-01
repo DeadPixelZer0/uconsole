@@ -1,0 +1,8 @@
+#!/bin/sh
+set -eu
+base=$(dirname "$(readlink -f "$0")")
+if [ ! -x "$base/.venv/bin/python" ]; then
+    echo "Wardrive venv missing; run ./install.sh first." >&2
+    exit 1
+fi
+exec "$base/.venv/bin/python" "$base/wardrive_app.py" "$@"
