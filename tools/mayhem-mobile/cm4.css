@@ -26,3 +26,6 @@
 :is(#cmLocation,dialog.cmScan) :is(input,button){background:#203356;color:#e2eeff;padding:10px;border:1px solid #436397;border-radius:8px;font:14px sans-serif}
 :is(#cmLocation,dialog.cmScan) button:disabled{opacity:.5}
 #cmFlight {margin-left:auto}
+
+/* Counts and receiver state already appear above the map. */
+.map .geo-empty { display: none !important; }
