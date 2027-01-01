@@ -817,11 +817,21 @@ class MeshWorker(QThread):
                 mq.map_reporting_enabled = bool(kw.get("map_reporting_enabled", False))
                 node.writeConfig("mqtt")
 
+                # Ensure LoRa OK-to-MQTT flag matches when MQTT is enabled
+                if mq.enabled:
+                    lora = node.localConfig.lora
+                    if not getattr(lora, "config_ok_to_mqtt", False) or getattr(lora, "ignore_mqtt", False):
+                        lora.config_ok_to_mqtt = True
+                        lora.ignore_mqtt = False
+                        node.writeConfig("lora")
+
                 # Update primary channel uplink/downlink so LoRa <-> Wi-Fi MQTT bridging works
                 if node.channels:
                     ch0 = node.channels[0]
                     ch0.settings.uplink_enabled = bool(kw.get("ch0_uplink", False))
                     ch0.settings.downlink_enabled = bool(kw.get("ch0_downlink", False))
+                    if getattr(ch0.settings.module_settings, "position_precision", 0) == 0:
+                        ch0.settings.module_settings.position_precision = 14
                     node.writeChannel(0)
 
                 state_s = "ENABLED" if mq.enabled else "DISABLED"
