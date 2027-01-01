@@ -1,0 +1,28 @@
+/* uConsole landscape */
+@media(min-width:720px) and (max-height:840px) {
+  html body #view.launcher {overflow-y:auto!important; display:flex!important;flex-direction:column;gap:6px}
+  #view.launcher .visual.launch-visual {flex:1 0 auto!important;min-height:max-content;overflow:visible}
+  #view.launcher .visual.launch-visual>.launch-scope {height:clamp(96px,20vh,164px)!important;min-height:96px!important;flex:1 0 96px!important}
+  #view.launcher .launch-side {flex:none;min-height:max-content; padding:0 0 4px;scrollbar-width:thin}
+  #view.launcher .launch-side::-webkit-scrollbar {display:block;height:6px}
+  #view.launcher .launch-grid {gap:16px}
+  #view.launcher .launch-side .tile {width:124px;aspect-ratio:auto;min-height:104px;height:auto;padding:8px;gap:3px}
+  #view.launcher .tile-title {font-size:14px}
+  #view.launcher .tile-blurb {font-size:10px;line-height:1.2}
+  #view.launcher .tile-top svg {width:22px;height:22px}
+  #view.launcher .home-vol {margin:2px 0}
+  #view.launcher .launch-line {margin:2px}
+  #view.launcher .lgrp .gcat {font-size:14px;margin:3px 0}
+  #view .controls {overflow-y:auto;min-height:0}
+  #view .controls>.row {flex-shrink:0;flex-wrap:wrap}
+  #view .controls>* {flex-shrink:0}
+  #view .visual:not(.launch-visual) {overflow-y:auto}
+  #view .visual:not(.launch-visual)>.scope {min-height:110px}
+  * {backdrop-filter:none!important}
+}
+#cmLocation,dialog.cmScan {margin:auto;color:#dae7ff;background:#101a30;border:1px solid #415474;border-radius:14px;padding:20px;width:min(450px,92vw);max-height:88vh;overflow:auto}
+:is(#cmLocation,dialog.cmScan)::backdrop {background:#050914b0}
+:is(#cmLocation,dialog.cmScan) :is(h3,p,label,div){display:flex;gap:8px;flex-wrap:wrap;align-items:center;justify-content:space-between;margin:10px 0;line-height:1.45}
+:is(#cmLocation,dialog.cmScan) :is(input,button){background:#203356;color:#e2eeff;padding:10px;border:1px solid #436397;border-radius:8px;font:14px sans-serif}
+:is(#cmLocation,dialog.cmScan) button:disabled{opacity:.5}
+#cmFlight {margin-left:auto}

@@ -10,6 +10,7 @@ Install only the tools you want.
 | --- | --- | --- |
 | [GEOFRONT](tools/geofront/) | Keyboard-driven terminal dashboard for WiFi, system readings, SSH, file transfers and field notes | Linux, Python 3.9+, 60×18 terminal |
 | [darksecklabz](tools/darksecklabz/) | Animated ASCII skull and crossbones with red digital rain at startup | uConsole CM4, Kali Linux, Plymouth script plugin |
+| [Mayhem Mobile for uConsole](tools/mayhem-mobile/) | Offline launcher and native audio for RocketGod’s Mayhem Mobile SDR | CM4, ARM64 Kali Linux, HackRF, Chromium |
 
 ## Getting started
 

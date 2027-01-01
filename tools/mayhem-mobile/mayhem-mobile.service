@@ -1,0 +1,7 @@
+[Unit]
+Description=Mayhem Mobile local UI and uConsole receiver
+[Service]
+ExecStart=/usr/bin/python3 %h/tools/mayhem-mobile/server.py
+Restart=on-failure
+NoNewPrivileges=true
+TimeoutStopSec=5
