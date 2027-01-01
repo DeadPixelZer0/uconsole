@@ -9,6 +9,7 @@ Install only the tools you want.
 | Tool | Purpose | Requirements |
 | --- | --- | --- |
 | [GEOFRONT](tools/geofront/) | Keyboard-driven terminal dashboard for WiFi, system readings, SSH, file transfers and field notes | Linux, Python 3.9+, 60×18 terminal |
+| [darksecklabz](tools/darksecklabz/) | Animated ASCII skull and crossbones with red digital rain at startup | uConsole CM4, Kali Linux, Plymouth script plugin |
 
 ## Getting started
 

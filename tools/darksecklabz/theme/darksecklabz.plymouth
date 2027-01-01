@@ -1,0 +1,8 @@
+[Plymouth Theme]
+Name=darksecklabz
+Description=ASCII skull and crossbones in red rain
+ModuleName=script
+
+[script]
+ImageDir=/usr/share/plymouth/themes/darksecklabz
+ScriptFile=/usr/share/plymouth/themes/darksecklabz/darksecklabz.script

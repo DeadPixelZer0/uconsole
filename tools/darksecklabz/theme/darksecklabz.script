@@ -1,0 +1,62 @@
+Window.SetBackgroundTopColor(0,0,0);
+Window.SetBackgroundBottomColor(0,0,0);
+w = Window.GetWidth();
+h = Window.GetHeight();
+portrait = h > w;
+suffix = ".png";
+if (portrait) suffix = "R.png";
+scale = Math.Min(Math.Max(w,h)/1280, Math.Min(w,h)/720);
+fun asset(name) {
+    pic = Image(name + global.suffix);
+    return pic.Scale(pic.GetWidth()*global.scale,pic.GetHeight()*global.scale);
+}
+logo = Sprite(asset("mark"));
+ox = (w-1280*scale)/2;
+oy = (h-720*scale)/2;
+if (portrait) {
+    ox = (w-720*scale)/2;
+    oy = (h-1280*scale)/2;
+}
+logo.SetPosition(ox,oy,5);
+for (i=0; i<6; i++) rain[i] = asset("rain"+i);
+for (i=0; i<64; i++) {
+    drops[i] = Sprite(rain[i%6]);
+    drops[i].SetZ(1);
+    if (i>=16 && i<=48) drops[i].SetOpacity(0.18);
+}
+tick = 0;
+fun refresh() {
+    for (i=0; i<64; i++) {
+        x = i*20+2;
+        speed = 7;
+        if (i%3 == 0) speed = 14;
+        y = (i*397+i*i*13+global.tick*speed)%1008-270;
+        if (global.portrait) global.drops[i].SetPosition(global.ox+(450-y)*global.scale,global.oy+x*global.scale,1);
+        else global.drops[i].SetPosition(global.ox+x*global.scale,global.oy+y*global.scale,1);
+    }
+    global.tick++;
+}
+refresh();
+Plymouth.SetRefreshFunction(refresh);
+notice = Sprite();
+fun message(text) {
+    pic = Image.Text(text,1,0.8,0.8);
+    if (global.portrait) pic = pic.Rotate(1.5707963);
+    global.notice.SetImage(pic);
+    global.notice.SetPosition((global.w-pic.GetWidth())/2,(global.h-pic.GetHeight())/2,10);
+    global.notice.SetOpacity(1);
+    global.logo.SetOpacity(0.15);
+}
+fun normal() {
+    global.notice.SetOpacity(0);
+    global.logo.SetOpacity(1);
+}
+fun password(prompt,count) {
+    stars = "";
+    for (j=0; j<count; j++) stars += "*";
+    message(prompt+" "+stars);
+}
+fun question(prompt,answer) { message(prompt+" "+answer); }
+Plymouth.SetDisplayPasswordFunction(password);
+Plymouth.SetDisplayQuestionFunction(question);
+Plymouth.SetDisplayNormalFunction(normal);
