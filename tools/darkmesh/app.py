@@ -180,6 +180,7 @@ class DarkMeshWindow(QMainWindow):
         self.wiretap_paused = False
         self.gnss_raw_paused = False
         self._loading_profile = False
+        self.offgrid_mode = bool(self.profiles.get("offgrid_mode", False))
 
         # Apply saved theme immediately
         self._apply_theme(str(self.profiles.get("theme", "darksec")), save=False)
@@ -194,7 +195,7 @@ class DarkMeshWindow(QMainWindow):
             gpsd_host=str(self.profiles.get("gpsd_host", "127.0.0.1")),
             gpsd_port=int(self.profiles.get("gpsd_port", 2947)),
             serial_fallback=str(self.profiles.get("gps_serial", "/dev/ttyUSB0")),
-            wifi_fallback_enabled=bool(self.profiles.get("wifi_loc_fallback", True)),
+            wifi_fallback_enabled=(False if self.offgrid_mode else bool(self.profiles.get("wifi_loc_fallback", True))),
         )
         self._sync_fixed_pin_to_worker()
         self.gps_worker.state_updated.connect(self._on_gps_updated)
@@ -279,6 +280,9 @@ class DarkMeshWindow(QMainWindow):
             self._apply_theme(theme_key, save=False)
 
             # UI prefs
+            self.offgrid_mode = bool(p.get("offgrid_mode", False))
+            self._sync_offgrid_button()
+            self.tactical_map.set_offline_mode(self.offgrid_mode)
             self.chk_want_ack.setChecked(bool(p.get("want_ack", True)))
             self.wt_port_filter.setCurrentText(str(p.get("wiretap_filter", "ALL")))
             self.chk_wifi_loc.setChecked(bool(p.get("wifi_loc_fallback", True)))
@@ -476,6 +480,13 @@ class DarkMeshWindow(QMainWindow):
 
         lay.addStretch(1)
 
+        self.btn_offgrid = QPushButton("RF + WIFI")
+        self.btn_offgrid.setCheckable(True)
+        self.btn_offgrid.setToolTip(
+            "Toggle between pure OFF-GRID LoRa RF ONLY (no Wi-Fi/MQTT/internet) and RF + WI-FI hybrid mode"
+        )
+        self.btn_offgrid.clicked.connect(self._toggle_offgrid_mode)
+
         self.btn_detect = QPushButton("⟳ DETECT")
         self.btn_detect.setObjectName("cyanBtn")
         self.btn_detect.setToolTip("Auto-detect & connect USB Meshtastic dongle")
@@ -486,6 +497,7 @@ class DarkMeshWindow(QMainWindow):
         self.btn_tx_gps.setToolTip("Broadcast active position to the mesh (Ctrl+G)")
         self.btn_tx_gps.clicked.connect(self._broadcast_gps_position)
 
+        lay.addWidget(self.btn_offgrid)
         lay.addWidget(self.btn_detect)
         lay.addWidget(self.btn_tx_gps)
         return bar
@@ -1521,6 +1533,66 @@ class DarkMeshWindow(QMainWindow):
             self._render_current_chat()
             self._set_status("ok", f"Switched theme to {THEMES[str(key)]['label']}")
 
+    def _sync_offgrid_button(self) -> None:
+        self.btn_offgrid.blockSignals(True)
+        self.btn_offgrid.setChecked(self.offgrid_mode)
+        if self.offgrid_mode:
+            self.btn_offgrid.setText("RF ONLY")
+            self.btn_offgrid.setObjectName("primaryBtn")
+        else:
+            self.btn_offgrid.setText("RF + WIFI")
+            self.btn_offgrid.setObjectName("cyanBtn")
+        self.btn_offgrid.style().unpolish(self.btn_offgrid)
+        self.btn_offgrid.style().polish(self.btn_offgrid)
+        self.btn_offgrid.blockSignals(False)
+
+    def _visible_nodes(self) -> dict[str, dict[str, Any]]:
+        if not self.offgrid_mode:
+            return self.nodes
+        return {
+            nid: nd
+            for nid, nd in self.nodes.items()
+            if nd.get("is_local") or not nd.get("via_mqtt", False)
+        }
+
+    def _toggle_offgrid_mode(self) -> None:
+        self.offgrid_mode = bool(self.btn_offgrid.isChecked())
+        self.profiles.set("offgrid_mode", self.offgrid_mode)
+        self._sync_offgrid_button()
+
+        # Offline map tiles + disable Wi-Fi geolocation in RF-only mode
+        self.tactical_map.set_offline_mode(self.offgrid_mode)
+        if self.offgrid_mode:
+            self.gps_worker.set_wifi_fallback(False)
+        else:
+            self.gps_worker.set_wifi_fallback(bool(self.profiles.get("wifi_loc_fallback", True)))
+
+        # Toggle MQTT + ignore_mqtt on meshtasticd cleanly
+        self.mesh_worker.enqueue(
+            "set_offgrid_mode",
+            offgrid=self.offgrid_mode,
+            address=str(self.profiles.get("mqtt_address", "mqtt.meshtastic.org")),
+            root=str(self.profiles.get("mqtt_root", "msh/US/FL")),
+            username=str(self.profiles.get("mqtt_user", "meshdev")),
+            password=str(self.profiles.get("mqtt_pass", "large4cats")),
+            encryption_enabled=bool(self.profiles.get("mqtt_enc", True)),
+            tls_enabled=bool(self.profiles.get("mqtt_tls", False)),
+            ch0_uplink=bool(self.profiles.get("mqtt_ch0_up", True)),
+            ch0_downlink=bool(self.profiles.get("mqtt_ch0_dn", True)),
+        )
+
+        # Immediately filter nodes/map/radar view
+        vis = self._visible_nodes()
+        self.radar.set_nodes(vis)
+        self.tactical_map.set_nodes(vis)
+        self._refresh_nodes_table()
+        self._refresh_chat_lists()
+        self.rail_buttons[1].setText(f"◉\n{len(vis)} ND")
+        if self.offgrid_mode:
+            self._set_status("warn", "Switched to RF ONLY (Off-Grid Pure LoRa Mesh — no Wi-Fi/MQTT)")
+        else:
+            self._set_status("ok", "Switched to RF + WI-FI (Hybrid LoRa + MQTT + Online Maps)")
+
     # ------------------------------------------------------------ Live Signal Handlers
     def _set_status(self, level: str, text: str) -> None:
         color = {
@@ -1534,7 +1606,10 @@ class DarkMeshWindow(QMainWindow):
 
     def _on_tick(self) -> None:
         self.lbl_clock.setText(datetime.now(timezone.utc).strftime("%H:%M:%S UTC"))
-        self.lbl_counters.setText(f"RX {self.rx_count}  ·  TX {self.tx_count}  ·  NODES {len(self.nodes)}")
+        mode_s = "  ·  OFF-GRID" if self.offgrid_mode else ""
+        self.lbl_counters.setText(
+            f"RX {self.rx_count}  ·  TX {self.tx_count}  ·  NODES {len(self._visible_nodes())}{mode_s}"
+        )
 
     def _on_mesh_conn_changed(self, connected: bool, label: str) -> None:
         if connected:
@@ -1693,11 +1768,12 @@ class DarkMeshWindow(QMainWindow):
 
     def _on_nodes_updated(self, nodes: dict[str, dict[str, Any]]) -> None:
         self.nodes = nodes
+        vis = self._visible_nodes()
         self._refresh_nodes_table()
         self._refresh_chat_lists()
-        self.radar.set_nodes(nodes)
-        self.tactical_map.set_nodes(nodes)
-        self.rail_buttons[1].setText(f"◉\n{len(nodes)} ND")
+        self.radar.set_nodes(vis)
+        self.tactical_map.set_nodes(vis)
+        self.rail_buttons[1].setText(f"◉\n{len(vis)} ND")
         if self.selected_node_id and self.selected_node_id in nodes:
             self._update_node_inspector(self.selected_node_id)
 
@@ -1925,7 +2001,7 @@ class DarkMeshWindow(QMainWindow):
         flt = self.dm_search.text().strip().lower() if hasattr(self, "dm_search") else ""
         my_id = self.radio_info.get("my_node_id")
         ordered = sorted(
-            [n for n in self.nodes.values() if n["id"] != my_id],
+            [n for n in self._visible_nodes().values() if n["id"] != my_id],
             key=lambda n: -(n.get("last_heard") or 0),
         )
         for nd in ordered:
@@ -2037,7 +2113,7 @@ class DarkMeshWindow(QMainWindow):
     # ------------------------------------------------------------ Nodes & Map
     def _refresh_nodes_table(self) -> None:
         flt = self.node_filter.text().strip().lower()
-        all_nodes = list(self.nodes.values())
+        all_nodes = list(self._visible_nodes().values())
         direct_cnt = sum(1 for n in all_nodes if not n.get("is_local") and n.get("hops_away") == 0)
         gps_cnt = sum(1 for n in all_nodes if n.get("lat") is not None and n.get("lon") is not None)
         snrs = [float(n["snr"]) for n in all_nodes if n.get("snr") is not None]

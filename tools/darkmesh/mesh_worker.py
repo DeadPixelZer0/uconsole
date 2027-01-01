@@ -434,6 +434,7 @@ class MeshWorker(QThread):
                     "lat": lat,
                     "lon": lon,
                     "alt": pos.get("altitude"),
+                    "via_mqtt": bool(nd.get("viaMqtt", False)),
                     "is_local": str(nid) == self.my_node_id,
                 }
             self.nodes_updated.emit(nodes_out)
@@ -840,6 +841,56 @@ class MeshWorker(QThread):
                     f"MQTT-over-Wi-Fi {state_s} ({mq.address} / {mq.root} | UP:{kw.get('ch0_uplink')} DN:{kw.get('ch0_downlink')})",
                 )
                 time.sleep(1.0)
+                self._emit_nodes_and_info(only_nodes=False)
+
+            elif action == "set_offgrid_mode":
+                offgrid = bool(kw.get("offgrid", False))
+                node = self.iface.localNode
+                mq = node.moduleConfig.mqtt
+                lora = node.localConfig.lora
+
+                if offgrid:
+                    mq.enabled = False
+                    node.writeConfig("mqtt")
+                    lora.ignore_mqtt = True
+                    lora.config_ok_to_mqtt = False
+                    node.writeConfig("lora")
+                    if node.channels:
+                        ch0 = node.channels[0]
+                        ch0.settings.uplink_enabled = False
+                        ch0.settings.downlink_enabled = False
+                        node.writeChannel(0)
+                    self.status_message.emit(
+                        "warn", "OFF-GRID RF ONLY: MQTT disabled, pure LoRa radio mode active"
+                    )
+                else:
+                    mq.enabled = True
+                    if kw.get("address"):
+                        mq.address = str(kw["address"]).strip()
+                    if kw.get("root"):
+                        mq.root = str(kw["root"]).strip()
+                    if kw.get("username"):
+                        mq.username = str(kw["username"]).strip()
+                    if kw.get("password"):
+                        mq.password = str(kw["password"])
+                    mq.encryption_enabled = bool(kw.get("encryption_enabled", True))
+                    mq.tls_enabled = bool(kw.get("tls_enabled", False))
+                    mq.proxy_to_client_enabled = False
+                    node.writeConfig("mqtt")
+                    lora.ignore_mqtt = False
+                    lora.config_ok_to_mqtt = True
+                    node.writeConfig("lora")
+                    if node.channels:
+                        ch0 = node.channels[0]
+                        ch0.settings.uplink_enabled = bool(kw.get("ch0_uplink", True))
+                        ch0.settings.downlink_enabled = bool(kw.get("ch0_downlink", True))
+                        if getattr(ch0.settings.module_settings, "position_precision", 0) == 0:
+                            ch0.settings.module_settings.position_precision = 14
+                        node.writeChannel(0)
+                    self.status_message.emit(
+                        "ok", f"RF + WI-FI MODE: MQTT bridge active ({mq.address} / {mq.root})"
+                    )
+                time.sleep(0.8)
                 self._emit_nodes_and_info(only_nodes=False)
 
             elif action == "sync":

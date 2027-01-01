@@ -86,6 +86,7 @@ class TacticalMapWidget(QWidget):
         self.setCursor(Qt.CursorShape.OpenHandCursor)
 
         self._layer = "dark"
+        self._offline_mode = False
         self._zoom = 12
         self._center_lat = 39.8283
         self._center_lon = -98.5795
@@ -113,6 +114,10 @@ class TacticalMapWidget(QWidget):
         self._lock = threading.Lock()
         self._executor = ThreadPoolExecutor(max_workers=6, thread_name_prefix="darkmesh-tile")
         self.tile_ready.connect(self._on_tile_ready)
+
+    def set_offline_mode(self, offline: bool) -> None:
+        self._offline_mode = bool(offline)
+        self.update()
 
     def set_layer(self, layer: str) -> None:
         if layer in MAP_LAYERS:
@@ -244,6 +249,9 @@ class TacticalMapWidget(QWidget):
                 pm = QPixmap.fromImage(img)
                 self._put_mem_cache(key, pm)
                 return pm
+
+        if self._offline_mode:
+            return None
 
         with self._lock:
             if key in self._in_flight:
@@ -534,11 +542,12 @@ class TacticalMapWidget(QWidget):
 
         # 5. Corner Tactical HUD overlays (Zoom, Scale bar, Cursor Coords)
         layer_lbl = MAP_LAYERS[self._layer]["label"]
+        mode_tag = " [OFFLINE CACHE]" if self._offline_mode else ""
         self._draw_badge(
             p,
             QPointF(8, 8),
-            f"MAP: {layer_lbl}  Z{self._zoom}  |  NODES: {plotted}",
-            COLORS["cyan"],
+            f"MAP: {layer_lbl}{mode_tag}  Z{self._zoom}  |  NODES: {plotted}",
+            COLORS["amber"] if self._offline_mode else COLORS["cyan"],
             "#09101acc",
         )
 

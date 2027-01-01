@@ -14,6 +14,7 @@ PROFILES_PATH = CONFIG_DIR / "profiles.json"
 DEFAULT_PROFILE: dict[str, Any] = {
     # UI & Theme
     "theme": "darksec",  # darksec | matrix | amber | cyber
+    "offgrid_mode": False,  # True = pure LoRa RF only (no Wi-Fi/MQTT/online tiles)
     "last_tab": 0,
     "fullscreen": False,
     "want_ack": True,
