@@ -188,7 +188,7 @@ echo "==> [4/6] Installing DARKMESH application files..."
 runtime="$HOME/tools/darkmesh"
 mkdir -p "$runtime" "$HOME/.local/bin" "$HOME/.local/share/applications"
 
-for f in app.py config_store.py gps_worker.py map_widget.py mesh_worker.py storage.py theme.py widgets.py wifi_worker.py darkmesh.png darkmesh.svg README.md; do
+for f in app.py config_store.py gps_worker.py map_widget.py mesh_worker.py sound_fx.py storage.py theme.py widgets.py wifi_worker.py darkmesh.png darkmesh.svg README.md; do
   install -m644 "$f" "$runtime/$f"
 done
 chmod 755 "$runtime/app.py"

@@ -33,6 +33,7 @@ from PyQt6.QtWidgets import (
     QListWidget,
     QListWidgetItem,
     QMainWindow,
+    QMessageBox,
     QPlainTextEdit,
     QProgressBar,
     QPushButton,
@@ -58,6 +59,7 @@ from mesh_worker import (
     generate_random_psk_b64,
 )
 from storage import MeshStorage
+from sound_fx import CyberSoundFX
 from theme import COLORS, THEMES, apply_theme_palette
 from widgets import (
     GnssSkyplotWidget,
@@ -181,6 +183,9 @@ class DarkMeshWindow(QMainWindow):
         self.gnss_raw_paused = False
         self._loading_profile = False
         self.offgrid_mode = bool(self.profiles.get("offgrid_mode", False))
+        self.sfx = CyberSoundFX(enabled=bool(self.profiles.get("sfx_enabled", True)))
+        self._known_node_ids: set[str] = set()
+        self._initial_nodes_loaded = False
 
         # Apply saved theme immediately
         self._apply_theme(str(self.profiles.get("theme", "darksec")), save=False)
@@ -283,6 +288,10 @@ class DarkMeshWindow(QMainWindow):
             self.offgrid_mode = bool(p.get("offgrid_mode", False))
             self._sync_offgrid_button()
             self.tactical_map.set_offline_mode(self.offgrid_mode)
+            sfx_on = bool(p.get("sfx_enabled", True))
+            self.sfx.set_enabled(sfx_on)
+            self._sync_sfx_button()
+            self._refresh_macro_bar()
             self.chk_want_ack.setChecked(bool(p.get("want_ack", True)))
             self.wt_port_filter.setCurrentText(str(p.get("wiretap_filter", "ALL")))
             self.chk_wifi_loc.setChecked(bool(p.get("wifi_loc_fallback", True)))
@@ -429,6 +438,13 @@ class DarkMeshWindow(QMainWindow):
         self.lbl_rail_profile.setStyleSheet(f"color: {COLORS['text_muted']}; font-size: 9px; background: transparent;")
         self.lbl_rail_profile.setToolTip("Active operator profile (switch in CFG)")
         lay.addWidget(self.lbl_rail_profile)
+
+        self.btn_sfx = QPushButton("♪\nSFX")
+        self.btn_sfx.setCheckable(True)
+        self.btn_sfx.setProperty("rail", True)
+        self.btn_sfx.setToolTip("Toggle cyberdeck sound FX (mute/unmute)")
+        self.btn_sfx.clicked.connect(self._toggle_sfx)
+        lay.addWidget(self.btn_sfx)
 
         btn_full = QPushButton("▣\nFULL")
         btn_full.setProperty("rail", True)
@@ -587,6 +603,25 @@ class DarkMeshWindow(QMainWindow):
         self.chat_view = QTextBrowser()
         self.chat_view.setOpenExternalLinks(False)
         rl.addWidget(self.chat_view, 1)
+
+        # Tactical Quick-Macro Bar
+        macro_row = QHBoxLayout()
+        macro_row.setSpacing(4)
+        lbl_m = QLabel("MACROS:")
+        lbl_m.setObjectName("dimLabel")
+        macro_row.addWidget(lbl_m)
+        self.macro_buttons: list[QPushButton] = []
+        for mi in range(4):
+            mb = QPushButton(f"M{mi + 1}")
+            mb.clicked.connect(lambda _c, idx=mi: self._trigger_macro(idx))
+            macro_row.addWidget(mb)
+            self.macro_buttons.append(mb)
+        macro_row.addStretch(1)
+        btn_edit_macros = QPushButton("⚙ EDIT")
+        btn_edit_macros.setToolTip("Customize tactical quick-macros and watchword alerts")
+        btn_edit_macros.clicked.connect(self._open_macros_dialog)
+        macro_row.addWidget(btn_edit_macros)
+        rl.addLayout(macro_row)
 
         tx_bar = QHBoxLayout()
         tx_bar.setSpacing(5)
@@ -1767,6 +1802,16 @@ class DarkMeshWindow(QMainWindow):
         self._load_channel_into_editor(self.cfg_ch_idx.currentIndex())
 
     def _on_nodes_updated(self, nodes: dict[str, dict[str, Any]]) -> None:
+        new_ids = set(nodes.keys()) - self._known_node_ids
+        if self._initial_nodes_loaded and new_ids:
+            # Play subtle sonar blip only when a genuinely new visible node appears
+            vis_new = [nid for nid in new_ids if (not self.offgrid_mode) or (not nodes[nid].get("via_mqtt", False))]
+            if vis_new:
+                self.sfx.play("node_new")
+        self._known_node_ids.update(nodes.keys())
+        if nodes:
+            self._initial_nodes_loaded = True
+
         self.nodes = nodes
         vis = self._visible_nodes()
         self._refresh_nodes_table()
@@ -1932,8 +1977,23 @@ class DarkMeshWindow(QMainWindow):
         msg["sender_name"] = sender_name
         if msg.get("direction") == "tx":
             self.tx_count += 1
+            self.sfx.play("tx")
         else:
             self.rx_count += 1
+            txt_up = str(msg.get("text") or "").upper()
+            ww_raw = str(self.profiles.get("watchwords", "SOS, HELP, MAYDAY"))
+            watchwords = [w.strip().upper() for w in ww_raw.split(",") if w.strip()]
+            my_short = str(self.radio_info.get("short_name") or "").strip().upper()
+            if my_short and len(my_short) >= 2:
+                watchwords.append(my_short)
+            hit = next((w for w in watchwords if w in txt_up), None)
+            if hit:
+                self.sfx.play("alert", force=True)
+                self._set_status("err", f"⚠ WATCHWORD [{hit}] from {sender_name}: {str(msg.get('text', ''))[:55]}")
+            elif str(msg.get("chat_key", "")).startswith("dm:"):
+                self.sfx.play("rx_dm")
+            else:
+                self.sfx.play("rx_msg")
 
         self.storage.save_message(
             chat_key=msg["chat_key"],
@@ -1965,6 +2025,8 @@ class DarkMeshWindow(QMainWindow):
     def _on_ack_received(self, packet_id: int, status: str) -> None:
         self.storage.update_ack(packet_id, status)
         self._render_current_chat()
+        if status == "ACK":
+            self.sfx.play("ack")
         self._set_status("ok" if status == "ACK" else "warn", f"Packet #{packet_id}: {status}")
 
     def _on_packet_received(self, pkt: dict[str, Any]) -> None:
@@ -2109,6 +2171,177 @@ class DarkMeshWindow(QMainWindow):
             self.input_msg.setFocus()
         else:
             self._set_status("warn", "No active location fix yet")
+
+    # ------------------------------------------------------------ Sound FX & Macros
+    def _sync_sfx_button(self) -> None:
+        self.btn_sfx.blockSignals(True)
+        self.btn_sfx.setChecked(self.sfx.enabled)
+        self.btn_sfx.setText("♪\nSFX" if self.sfx.enabled else "×\nMUTE")
+        self.btn_sfx.blockSignals(False)
+
+    def _toggle_sfx(self) -> None:
+        enabled = bool(self.btn_sfx.isChecked())
+        self.sfx.set_enabled(enabled)
+        self.profiles.set("sfx_enabled", enabled)
+        self._sync_sfx_button()
+        if enabled:
+            self.sfx.play("lock", force=True)
+            self._set_status("ok", "Cyberdeck sound FX enabled")
+        else:
+            self._set_status("info", "Cyberdeck sound FX muted")
+
+    @staticmethod
+    def _read_uconsole_batt() -> str:
+        for p in (
+            Path("/sys/class/power_supply/axp20x-battery/capacity"),
+            Path("/sys/class/power_supply/BAT0/capacity"),
+            Path("/sys/class/power_supply/battery/capacity"),
+        ):
+            if p.exists():
+                try:
+                    return f"{p.read_text().strip()}%"
+                except Exception:
+                    pass
+        return "USB"
+
+    def _get_macros(self) -> list[dict[str, Any]]:
+        raw = self.profiles.get("macros")
+        if isinstance(raw, list) and len(raw) >= 4:
+            return raw[:4]
+        return [
+            {"label": "PING", "text": "PING // {CALL} RF check [{TIME}]", "confirm": False, "danger": False},
+            {"label": "CHECK-IN", "text": "CHECK-IN {CALL} @ {LOC} [{GRID}]", "confirm": False, "danger": False},
+            {"label": "STATUS", "text": "{CALL} ONLINE | {MODE} | {FREQ} | BATT {BATT} | {NODES} nodes", "confirm": False, "danger": False},
+            {"label": "SOS", "text": "SOS ALERT {CALL} @ {LOC} [{GRID}] — please respond!", "confirm": True, "danger": True},
+        ]
+
+    def _refresh_macro_bar(self) -> None:
+        macros = self._get_macros()
+        for idx, btn in enumerate(self.macro_buttons):
+            m = macros[idx]
+            btn.setText(str(m.get("label") or f"M{idx + 1}")[:12])
+            btn.setObjectName("primaryBtn" if m.get("danger") else ("cyanBtn" if idx == 0 else ""))
+            btn.setToolTip(f"Macro: {m.get('text', '')}")
+            btn.style().unpolish(btn)
+            btn.style().polish(btn)
+
+    def _expand_macro_text(self, template: str) -> str:
+        loc_s = (
+            f"{self.gps_state.lat:.5f},{self.gps_state.lon:.5f}"
+            if (self.gps_state.has_fix and self.gps_state.lat is not None and self.gps_state.lon is not None)
+            else "NO-FIX"
+        )
+        mapping = {
+            "{CALL}": str(self.radio_info.get("short_name") or "NODE"),
+            "{NAME}": str(self.radio_info.get("long_name") or "Local"),
+            "{LOC}": loc_s,
+            "{GRID}": self.gps_state.maidenhead,
+            "{TIME}": datetime.now(timezone.utc).strftime("%H:%MZ"),
+            "{FREQ}": f"{self.radio_info.get('region', 'US')} {str(self.radio_info.get('freq_label', '')).replace(' MHz', '')}".strip(),
+            "{MODE}": "RF-ONLY" if self.offgrid_mode else "RF+WIFI",
+            "{NODES}": str(len(self._visible_nodes())),
+            "{BATT}": self._read_uconsole_batt(),
+        }
+        out = template
+        for k, v in mapping.items():
+            out = out.replace(k, v)
+        return out[:225]
+
+    def _trigger_macro(self, idx: int) -> None:
+        macros = self._get_macros()
+        if not (0 <= idx < len(macros)):
+            return
+        m = macros[idx]
+        expanded = self._expand_macro_text(str(m.get("text") or ""))
+        if not expanded.strip():
+            return
+        if m.get("confirm"):
+            res = QMessageBox.question(
+                self,
+                f"Confirm Macro — {m.get('label', 'SEND')}",
+                f"Transmit to current chat?\n\n{expanded}",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            )
+            if res != QMessageBox.StandardButton.Yes:
+                return
+        if self.current_chat_key.startswith("ch:"):
+            ch_idx = int(self.current_chat_key.split(":")[1])
+            dest = "^all"
+        else:
+            ch_idx = 0
+            dest = self.current_chat_key.split(":", 1)[1]
+        self.mesh_worker.enqueue(
+            "send_text",
+            text=expanded,
+            destination=dest,
+            channel=ch_idx,
+            want_ack=self.chk_want_ack.isChecked(),
+        )
+
+    def _open_macros_dialog(self) -> None:
+        dlg = QDialog(self)
+        dlg.setWindowTitle("Tactical Quick-Macros & Watchword Alerts")
+        dlg.setMinimumWidth(560)
+        lay = QVBoxLayout(dlg)
+        lay.setSpacing(6)
+
+        hint = QLabel("Variables: {CALL} {NAME} {LOC} {GRID} {TIME} {FREQ} {MODE} {NODES} {BATT}")
+        hint.setObjectName("dimLabel")
+        lay.addWidget(hint)
+
+        macros = self._get_macros()
+        editors: list[tuple[QLineEdit, QLineEdit, QCheckBox, bool]] = []
+        grid = QGridLayout()
+        grid.setSpacing(5)
+        grid.addWidget(QLabel("LABEL"), 0, 0)
+        grid.addWidget(QLabel("PAYLOAD TEMPLATE"), 0, 1)
+        grid.addWidget(QLabel("CONFIRM"), 0, 2)
+
+        for i, m in enumerate(macros):
+            e_lbl = QLineEdit(str(m.get("label", f"M{i + 1}")))
+            e_lbl.setMaximumWidth(95)
+            e_txt = QLineEdit(str(m.get("text", "")))
+            c_cfm = QCheckBox()
+            c_cfm.setChecked(bool(m.get("confirm", False)))
+            grid.addWidget(e_lbl, i + 1, 0)
+            grid.addWidget(e_txt, i + 1, 1)
+            grid.addWidget(c_cfm, i + 1, 2, Qt.AlignmentFlag.AlignCenter)
+            editors.append((e_lbl, e_txt, c_cfm, bool(m.get("danger", i == 3))))
+        lay.addLayout(grid)
+
+        ww_row = QHBoxLayout()
+        ww_row.addWidget(QLabel("Watchwords (alert sound):"))
+        e_ww = QLineEdit(str(self.profiles.get("watchwords", "SOS, HELP, MAYDAY")))
+        e_ww.setPlaceholderText("Comma-separated trigger words (e.g. SOS, HELP, rally)")
+        ww_row.addWidget(e_ww, 1)
+        lay.addLayout(ww_row)
+
+        btn_row = QHBoxLayout()
+        btn_test_sfx = QPushButton("♪ TEST ALERT SOUND")
+        btn_test_sfx.setObjectName("cyanBtn")
+        btn_test_sfx.clicked.connect(lambda: self.sfx.play("alert", force=True))
+        btn_row.addWidget(btn_test_sfx)
+        btn_row.addStretch(1)
+        btns = QDialogButtonBox(QDialogButtonBox.StandardButton.Save | QDialogButtonBox.StandardButton.Cancel)
+        btns.accepted.connect(dlg.accept)
+        btns.rejected.connect(dlg.reject)
+        btn_row.addWidget(btns)
+        lay.addLayout(btn_row)
+
+        if dlg.exec() == QDialog.DialogCode.Accepted:
+            updated = []
+            for e_lbl, e_txt, c_cfm, danger in editors:
+                updated.append(
+                    {
+                        "label": e_lbl.text().strip() or "MACRO",
+                        "text": e_txt.text().strip(),
+                        "confirm": c_cfm.isChecked(),
+                        "danger": danger,
+                    }
+                )
+            self.profiles.update({"macros": updated, "watchwords": e_ww.text().strip()})
+            self._refresh_macro_bar()
+            self._set_status("ok", "Saved tactical macros & watchwords to profile")
 
     # ------------------------------------------------------------ Nodes & Map
     def _refresh_nodes_table(self) -> None:

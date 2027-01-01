@@ -15,6 +15,14 @@ DEFAULT_PROFILE: dict[str, Any] = {
     # UI & Theme
     "theme": "darksec",  # darksec | matrix | amber | cyber
     "offgrid_mode": False,  # True = pure LoRa RF only (no Wi-Fi/MQTT/online tiles)
+    "sfx_enabled": True,
+    "watchwords": "SOS, HELP, MAYDAY",
+    "macros": [
+        {"label": "PING", "text": "PING // {CALL} RF check [{TIME}]", "confirm": False, "danger": False},
+        {"label": "CHECK-IN", "text": "CHECK-IN {CALL} @ {LOC} [{GRID}]", "confirm": False, "danger": False},
+        {"label": "STATUS", "text": "{CALL} ONLINE | {MODE} | {FREQ} | BATT {BATT} | {NODES} nodes", "confirm": False, "danger": False},
+        {"label": "SOS", "text": "SOS ALERT {CALL} @ {LOC} [{GRID}] — please respond!", "confirm": True, "danger": True},
+    ],
     "last_tab": 0,
     "fullscreen": False,
     "want_ack": True,
