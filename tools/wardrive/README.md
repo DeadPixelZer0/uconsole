@@ -18,7 +18,11 @@ cd ~/tools/wardrive
 ./install.sh
 ```
 
-Requires Python 3 with venv and (for capture) passwordless `sudo` for `kismet_server` (already configured on this system). The Wi-Fi driver for the Alfa (`88XXau`) must be loaded.
+`install.sh` checks for and installs missing packages (`kismet` + capture plugins, `gpsd`/`gpsd-clients`, `python3-venv`/`python3-pip`) and creates the Python venv (`textual`, `requests`, `pyserial`). It will prompt for your sudo password only if needed.
+
+Capture starts Kismet with `sudo -n`, so configure passwordless sudo locally for `/usr/bin/kismet` (or run the app as root). No sudoers file is shipped with this repo.
+
+The Alfa Wi-Fi driver (`88XXau`, e.g. `realtek-rtl88xxau-dkms`) must be loaded for `wlan1` capture.
 
 ## Run
 ```sh
