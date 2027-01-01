@@ -38,9 +38,11 @@ If you already have this repository, run `git pull --ff-only` in its root, then 
 
 ![Receiver location dialog with GPS, browser and manual entry](screenshots/location.png)
 
-Use **Location** to set the receiver position. Enter decimal degrees and press **Save** for offline use. South and west are negative. The selection is stored in this application's local Chromium profile. **GPS** reads a one-time fix from an already configured local gpsd on port 2947. **Browser** depends on location permission and a working location provider. Neither button creates a GPS fix without a position source.
+Use **Location** to set the receiver position. Enter decimal degrees and press **Save** for offline use. South and west are negative. The selection is stored in this application's local Chromium profile. **GPS** requests a fix from local gpsd on port 2947. Auto detection checks gpsd periodically, respects a saved manual pin, and can use an already permitted browser fix. Choose **Auto detect** to replace a manual pin or **Clear** to remove the saved position and cached estimate. **Browser** depends on location permission and a working location provider. Neither button creates a GPS fix without a position source.
 
-**Flights** listens at 1090 MHz. Check for **RX live** to confirm samples are arriving. The frame count and aircraft list indicate actual decoding. A position helps with single-frame position decoding. With no fix the decoder can use paired position messages. If counts stay at zero, check antenna suitability, reception and USB access. The test setup verified live samples and decoded a reference aircraft in an isolated software test. Live aircraft reception was unconfirmed.
+The optional **Area ≈** fallback contacts ipwho.is, which sees the public IP address. It caches a rounded map center locally for offline use. VPNs and mobile providers can put this estimate far from the receiver. It is never sent to the aircraft decoder as a GPS fix. No GPS feed was exposed by our H4M over USB in HackRF mode.
+
+**Flights** listens at 1090 MHz. Check for **RX live** to confirm samples are arriving. The **Decoder live** indicator means the worker is processing samples. The frame count and aircraft list indicate actual decoding. With no receiver fix, the map can center on the first aircraft that reports a position. A position helps with single-frame position decoding. With no fix the decoder can use paired position messages. If counts stay at zero, check antenna suitability, reception and USB access. The test setup verified live samples and decoded a reference aircraft in an isolated software test. Live aircraft reception was unconfirmed.
 
 ## Offline use and limits
 

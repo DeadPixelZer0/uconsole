@@ -86,6 +86,26 @@ def patch():
         "await r.open(),Ax=n",
         'await r.open(),g.app==="adsb"&&ct?.postMessage({type:"app",app:"adsb"}),Ax=n',
     )
+    js = replace(
+        js,
+        "function Es(e){let t=e??ss();",
+        "function Es(e){if(!e&&cmApprox)return {...cmApprox,zoom:8,standIn:true};let t=e??ss();",
+    )
+    js = replace(
+        js,
+        'case"log":mt(t.line);break;case"packet":',
+        'case"log":if(t.line?.startsWith("ADSB decode:"))cmDecodeTime=performance.now();mt(t.line);break;case"packet":',
+    )
+    js = replace(
+        js,
+        'if(e==="adsb")cmFrameTime=-Infinity;',
+        'if(e==="adsb")cmFrameTime=cmDecodeTime=-Infinity;',
+    )
+    js = replace(
+        js,
+        'Y7("aircraft appear here once each one sends its position")',
+        'g.frames?"Reports received. Waiting for a position.":cmApprox?"Approximate area. Waiting for local broadcasts.":"Waiting for 1090 MHz broadcasts. GPS is optional."',
+    )
     js = js[:-6] + "\n" + (BASE / "controls.js").read_text() + "\nfzt();"
     path.write_text(js[:-6] + "\n" + (BASE / "integration.js").read_text())
     css = out / "styles.css"
@@ -99,7 +119,7 @@ def patch():
         )
     )
     sw = out / "sw.js"
-    sw.write_text(replace(sw.read_text(), "mayhem-mobile-v3", "mayhem-mobile-cm4-v6"))
+    sw.write_text(replace(sw.read_text(), "mayhem-mobile-v3", "mayhem-mobile-cm4-v8"))
     for name in ["build/app.js", "audio-worklet.js", "styles.css", "sw.js"]:
         file = out / name
         file.write_text(

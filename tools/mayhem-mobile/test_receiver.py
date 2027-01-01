@@ -1,10 +1,20 @@
 import unittest
 from unittest.mock import MagicMock, patch
 from server import validate
-from gps import fix
+from gps import fix, area
 
 
 class TestReceiver(unittest.TestCase):
+    @patch("urllib.request.urlopen")
+    def test_coarse_area(self, urlopen):
+        response = urlopen.return_value.__enter__.return_value
+        response.read.return_value = (
+            b'{"success":true,"latitude":10.234,"longitude":-12.765}'
+        )
+        self.assertEqual(area(), dict(lat=10.2, lon=-12.8))
+        response.read.return_value = b'{"success":false}'
+        self.assertIn("error", area())
+
     def test_invalid(self):
         for args in [
             [0, "AM", 0, 0, 40],

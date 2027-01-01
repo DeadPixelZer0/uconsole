@@ -27,3 +27,18 @@ def fix():
     except (OSError, ValueError, TypeError, KeyError):
         pass
     return dict(error="No GPS fix. Try Browser or enter coordinates.")
+
+
+def area():
+    """Return a coarse map center. Never use this for local aircraft decoding."""
+    import urllib.request
+
+    try:
+        with urllib.request.urlopen("https://ipwho.is/", timeout=5) as response:
+            data = json.loads(response.read(65536))
+        lat, lon = float(data["latitude"]), float(data["longitude"])
+        if data.get("success") and -90 <= lat <= 90 and -180 <= lon <= 180:
+            return dict(lat=round(lat, 1), lon=round(lon, 1))
+    except (OSError, ValueError, TypeError, KeyError):
+        pass
+    return dict(error="Area unavailable. Check internet access or enter coordinates.")

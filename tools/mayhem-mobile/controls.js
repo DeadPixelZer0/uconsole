@@ -1,6 +1,7 @@
 // CM4 location sources. Let the user choose when to request a position.
 function cmApplyPosition(lat, lon, source) {
     if (!Number.isFinite(lat) || !Number.isFinite(lon) || Math.abs(lat) > 90 || Math.abs(lon) > 180) throw Error('Use latitude −90 to 90 and longitude −180 to 180.');
+    cmApprox = null;
     Flt = Date.now();
     g.home = {
         lat,
@@ -34,6 +35,39 @@ function cmLocation() {
     document.body.appendChild(dialog);
     const [lat, lon] = dialog.querySelectorAll('input'), [gps, web, cancel] = dialog.querySelectorAll('button'), status = dialog.querySelector('[role=status]');
     let source = 'Manual';
+    const options = document.createElement('div');
+    options.innerHTML = '<button type="button">Auto detect</button><button type="button">Clear</button><label><input type="checkbox"> Use ipwho.is for approximate map area when GPS is unavailable</label>';
+    dialog.querySelector('form').appendChild(options);
+    const ip = options.querySelector('input');
+    ip.checked = localStorage.cmUseIP === 'yes';
+    ip.onchange = () => {
+        localStorage.cmUseIP = ip.checked ? 'yes' : 'no';
+        if (ip.checked) cmLocate();
+        if (!ip.checked) {
+            localStorage.removeItem('cmApprox');
+            cmApprox = null;
+            if (!g.home) b.textContent = 'Location'
+        }
+    };
+    const [auto, clear] = options.querySelectorAll('button');
+    clear.onclick = () => {
+        ['cmPosition', 'cmApprox', 'cmUseIP', art].forEach(k => localStorage.removeItem(k));
+        location.reload()
+    };
+    auto.onclick = async () => {
+        localStorage.removeItem('cmPosition');
+        localStorage.removeItem(art);
+        g.home = null;
+        cmApprox = null;
+        status.textContent = 'Checking GPS and location services…';
+        await cmLocate();
+        if (g.home) {
+            fill(g.home, 'GPS or browser');
+            return
+        }
+        status.textContent = cmApprox ? 'Approximate area only. The aircraft decoder still uses paired reports.' : 'No location fix. Enable the area estimate or enter coordinates.';
+        lat.value = lon.value = '';
+    };
 
     function fill(p, label) {
         if (!dialog.open) return;
@@ -49,7 +83,8 @@ function cmLocation() {
     b.onclick = () => {
         dialog.showModal();
         status.textContent = '';
-        if (g.home) fill(g.home, 'Saved position')
+        if (g.home) fill(g.home, 'Saved position');
+        else if (cmApprox) status.textContent = 'Approximate network area, not a GPS fix.'
     };
     gps.onclick = async () => {
         status.textContent = 'Checking local gpsd…';
@@ -74,7 +109,8 @@ function cmLocation() {
         })
     };
     cancel.onclick = () => dialog.close();
-    dialog.oninput = () => {
+    dialog.oninput = (e) => {
+        if (e.target === ip) return;
         source = 'Manual';
         status.textContent = ''
     };
@@ -88,10 +124,16 @@ function cmLocation() {
         }
     };
     const saved = JSON.parse(localStorage.getItem('cmPosition') || 'null');
-    if (saved) cmApplyPosition(saved.lat, saved.lon, saved.source);
+    if (saved) {
+        cmApplyPosition(saved.lat, saved.lon, saved.source);
+        if (saved.source === 'GPS' || saved.source === 'Browser') b.textContent = 'Last fix';
+    }
+    cmLocate();
+    setInterval(cmLocate, 15000);
 }
 
 function cmFlightStatus() {
+    cmMapFlights();
     const row = F('#adsb-count')?.parentElement;
     if (!row) return;
     let btn = T('cmFlight');
@@ -105,7 +147,7 @@ function cmFlightStatus() {
             else T('cmWhere').click()
         };
     }
-    const msg = !$?.running ? 'Connect USB' : performance.now() - cmFrameTime < 4000 ? '1090 MHz • RX live' : 'Waiting for samples';
+    const msg = !$?.running ? 'Connect USB' : performance.now() - cmFrameTime < 4000 ? performance.now() - cmDecodeTime < 5000 ? '1090 • Decoder live' : '1090 MHz • RX live' : 'Waiting for samples';
     if (btn.textContent !== msg) btn.textContent = msg;
 }
 let cmFrameTime = -Infinity,
@@ -211,5 +253,72 @@ function cmAdvance(sn, db) {
         Ot(f);
         scan.remaining -= count;
         scan.next = performance.now() + 600;
+    }
+}
+let cmApprox = null,
+    cmAutoPending = false,
+    cmLastGps = 0,
+    cmDecodeTime = -Infinity,
+    cmAircraftMap = null;
+
+function cmCenterArea(p) {
+    if (!Number.isFinite(p?.lat) || !Number.isFinite(p?.lon) || Math.abs(p.lat) > 90 || Math.abs(p.lon) > 180 || g.home) return;
+    cmApprox = {
+        lat: p.lat,
+        lon: p.lon
+    };
+    localStorage.cmApprox = JSON.stringify(cmApprox);
+    T('cmWhere').textContent = 'Area ≈';
+    if (g.app === 'adsb') yt?.recenter(p.lat, p.lon);
+}
+async function cmLocate() {
+    if (cmAutoPending) return;
+    cmAutoPending = true;
+    try {
+        const pin = JSON.parse(localStorage.getItem('cmPosition') || 'null');
+        if (pin?.source === 'Manual' || pin?.source === 'Saved position') return;
+        const result = await cmPost({
+            gps: true
+        });
+        if (Number.isFinite(result.lat) && Number.isFinite(result.lon)) {
+            const current = JSON.parse(localStorage.getItem('cmPosition') || 'null');
+            if (current?.source === 'Manual') return;
+            cmLastGps = Date.now();
+            if (!g.home || Math.abs(g.home.lat - result.lat) > .0001 || Math.abs(g.home.lon - result.lon) > .0001) cmApplyPosition(result.lat, result.lon, 'GPS');
+            T('cmWhere').textContent = 'GPS ✓';
+            return;
+        }
+        if (cmLastGps && Date.now() - cmLastGps > 30000) T('cmWhere').textContent = 'Last fix';
+        if (g.home || cmApprox) return;
+        const available = await navigator.permissions?.query({
+            name: 'geolocation'
+        }).catch(() => null);
+        if (available?.state === 'granted') {
+            const pos = await new Promise(resolve => navigator.geolocation.getCurrentPosition(resolve, () => resolve(null), {
+                enableHighAccuracy: true,
+                timeout: 6000
+            }));
+            if (pos && !g.home && pos.coords.accuracy < 5000) {
+                cmApplyPosition(pos.coords.latitude, pos.coords.longitude, 'Browser');
+                return
+            }
+        }
+        if (localStorage.cmUseIP === 'yes' && !g.home) {
+            const area = await cmPost({
+                area: true
+            });
+            if (localStorage.cmUseIP === 'yes') cmCenterArea(area.error ? JSON.parse(localStorage.cmApprox || 'null') : area)
+        }
+    } catch {} finally {
+        cmAutoPending = false
+    }
+}
+
+function cmMapFlights() {
+    if (!yt || g.home || cmAircraftMap === yt || g.app !== 'adsb' || g.adsbView !== 'map') return;
+    const aircraft = g.aircraft.find(a => Number.isFinite(a.lat) && Number.isFinite(a.lon));
+    if (aircraft) {
+        yt.center(aircraft.lat, aircraft.lon);
+        cmAircraftMap = yt
     }
 }

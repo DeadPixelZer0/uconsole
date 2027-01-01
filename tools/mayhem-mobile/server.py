@@ -11,7 +11,7 @@ os.environ["OPENBLAS_NUM_THREADS"] = "1"
 import numpy as np
 
 from receiver import Radio
-from gps import fix
+from gps import area, fix
 
 HOST = "127.0.0.1:18764"
 ROOT = Path(__file__).resolve().parent / "www"
@@ -115,6 +115,8 @@ class Handler(SimpleHTTPRequestHandler):
             d = json.loads(self.rfile.read(size))
             if d == {"gps": True}:
                 res = json.dumps(fix()).encode()
+            elif d == {"area": True}:
+                res = json.dumps(area()).encode()
             else:
                 with lock:
                     res = json.dumps(handle(d)).encode()
