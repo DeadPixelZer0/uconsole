@@ -14,6 +14,7 @@ from PyQt6.QtGui import (
     QPainter,
     QPainterPath,
     QPen,
+    QPolygonF,
     QRadialGradient,
 )
 from PyQt6.QtWidgets import QWidget
@@ -38,6 +39,7 @@ class TacticalRadarWidget(QWidget):
         self._my_heading: float | None = None
         self._my_node_id: str = ""
         self._nodes: dict[str, dict[str, Any]] = {}
+        self._aircraft: list[dict[str, Any]] = []
         self._selected_id: str = ""
         self._hit_targets: list[tuple[QPointF, str]] = []
         self._sweep_enabled = True
@@ -66,6 +68,10 @@ class TacticalRadarWidget(QWidget):
 
     def set_nodes(self, nodes: dict[str, dict[str, Any]]) -> None:
         self._nodes = nodes
+        self.update()
+
+    def set_sky_data(self, aircraft: list[dict[str, Any]], _iss: dict[str, Any] | None = None) -> None:
+        self._aircraft = aircraft
         self.update()
 
     def set_selected_node(self, node_id: str) -> None:
@@ -266,6 +272,28 @@ class TacticalRadarWidget(QWidget):
                 p.setFont(QFont(FONT_MONO, 8, QFont.Weight.Bold))
                 p.setPen(col)
                 p.drawText(QPointF(px + 8, py + 3), f"{label} ({dist_km:.1f}k)")
+
+            # Plot SKY-MESH Aircraft within radar range (amber directional chevrons)
+            ac_col = QColor(COLORS["amber"])
+            p.setFont(QFont(FONT_MONO, 7, QFont.Weight.Bold))
+            for a in self._aircraft:
+                dkm, brng = haversine_km_bearing(olat, olon, float(a["lat"]), float(a["lon"]))
+                if dkm > self._range_km:
+                    continue
+                rad = math.radians(brng - 90.0)
+                px = cx + math.cos(rad) * ((dkm / self._range_km) * (radius - 10.0))
+                py = cy + math.sin(rad) * ((dkm / self._range_km) * (radius - 10.0))
+                trk = math.radians(float(a.get("track") or 0.0) - 90.0)
+                tri = QPolygonF([
+                    QPointF(px + math.cos(trk) * 6.5, py + math.sin(trk) * 6.5),
+                    QPointF(px + math.cos(trk + 2.4) * 4.5, py + math.sin(trk + 2.4) * 4.5),
+                    QPointF(px + math.cos(trk - 2.4) * 4.5, py + math.sin(trk - 2.4) * 4.5),
+                ])
+                p.setPen(Qt.PenStyle.NoPen)
+                p.setBrush(QBrush(ac_col))
+                p.drawPolygon(tri)
+                p.setPen(ac_col)
+                p.drawText(QPointF(px + 7, py + 3), a["callsign"])
 
         # Corner HUD overlays
         p.setFont(QFont(FONT_MONO, 9, QFont.Weight.Bold))

@@ -28,7 +28,8 @@ DEFAULT_PROFILE: dict[str, Any] = {
     "want_ack": True,
     "wiretap_filter": "ALL",
     # Map & Radar
-    "map_mode": "dark",  # dark | osm | sat | radar
+    "map_mode": "dark",  # dark | osm | sat | radar | holo
+    "sky_overlay": True,
     "map_zoom": 11,
     "map_lat": None,
     "map_lon": None,

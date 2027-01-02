@@ -20,6 +20,7 @@ from PyQt6.QtGui import (
     QPainter,
     QPen,
     QPixmap,
+    QPolygonF,
 )
 from PyQt6.QtWidgets import QWidget
 
@@ -101,6 +102,8 @@ class TacticalMapWidget(QWidget):
         self._my_source_type: str = "NONE"
         self._my_node_id: str = ""
         self._nodes: dict[str, dict[str, Any]] = {}
+        self._aircraft: list[dict[str, Any]] = []
+        self._iss: dict[str, Any] | None = None
         self._selected_id: str = ""
         self._hit_targets: list[tuple[QPointF, str]] = []
 
@@ -220,6 +223,11 @@ class TacticalMapWidget(QWidget):
                 if n.get("lat") is not None and n.get("lon") is not None:
                     self.center_on(float(n["lat"]), float(n["lon"]), zoom=12)
                     break
+        self.update()
+
+    def set_sky_data(self, aircraft: list[dict[str, Any]], iss: dict[str, Any] | None) -> None:
+        self._aircraft = aircraft
+        self._iss = iss
         self.update()
 
     def set_selected_node(self, node_id: str, center: bool = False) -> None:
@@ -540,9 +548,46 @@ class TacticalMapWidget(QWidget):
                 tag += f" {float(snr):+.0f}dB"
             self._draw_badge(p, QPointF(pt.x() + 10, pt.y() - 9), tag, col.name(), "#0a131e")
 
+        # 4b. Draw SKY-MESH Live Overhead Aircraft & ISS
+        ac_plotted = 0
+        if not self._offline_mode:
+            ac_col = QColor(COLORS["amber"])
+            p.setFont(QFont(FONT_MONO, 7, QFont.Weight.Bold))
+            for a in self._aircraft:
+                pt = self._latlon_to_screen(a["lat"], a["lon"])
+                if pt.x() < -30 or pt.x() > w + 30 or pt.y() < -30 or pt.y() > h + 30:
+                    continue
+                ac_plotted += 1
+                trk = math.radians(float(a.get("track") or 0.0) - 90.0)
+                # Heading chevron triangle + velocity vector
+                nose = QPointF(pt.x() + math.cos(trk) * 7.5, pt.y() + math.sin(trk) * 7.5)
+                left_w = QPointF(pt.x() + math.cos(trk + 2.4) * 5.5, pt.y() + math.sin(trk + 2.4) * 5.5)
+                right_w = QPointF(pt.x() + math.cos(trk - 2.4) * 5.5, pt.y() + math.sin(trk - 2.4) * 5.5)
+                vec_end = QPointF(pt.x() + math.cos(trk) * 16.0, pt.y() + math.sin(trk) * 16.0)
+                p.setPen(QPen(QColor(ac_col.red(), ac_col.green(), ac_col.blue(), 130), 1.0))
+                p.drawLine(pt, vec_end)
+                p.setPen(QPen(QColor("#070b11"), 1.0))
+                p.setBrush(QBrush(ac_col))
+                p.drawPolygon(QPolygonF([nose, left_w, right_w]))
+                alt_ft = a.get("alt_ft")
+                alt_s = f" FL{alt_ft // 100}" if (alt_ft and alt_ft >= 10000) else (f" {alt_ft // 1000}k" if alt_ft else "")
+                p.setPen(ac_col)
+                p.drawText(QPointF(pt.x() + 9, pt.y() + 3), f"{a['callsign']}{alt_s}")
+
+            if self._iss and self._iss.get("lat") is not None:
+                ipt = self._latlon_to_screen(self._iss["lat"], self._iss["lon"])
+                if -20 <= ipt.x() <= w + 20 and -20 <= ipt.y() <= h + 20:
+                    icol = QColor(COLORS["purple"])
+                    p.setPen(QPen(icol, 1.8))
+                    p.setBrush(Qt.BrushStyle.NoBrush)
+                    p.drawEllipse(ipt, 9.0, 9.0)
+                    p.drawLine(QPointF(ipt.x() - 13, ipt.y()), QPointF(ipt.x() + 13, ipt.y()))
+                    p.drawLine(QPointF(ipt.x(), ipt.y() - 13), QPointF(ipt.x(), ipt.y() + 13))
+                    self._draw_badge(p, QPointF(ipt.x() + 11, ipt.y() - 10), f"ISS {int(self._iss.get('alt_km', 420))}km", COLORS["purple"], "#140b24")
+
         # 5. Corner Tactical HUD overlays (Zoom, Scale bar, Cursor Coords)
         layer_lbl = MAP_LAYERS[self._layer]["label"]
-        mode_tag = " [OFFLINE CACHE]" if self._offline_mode else ""
+        mode_tag = " [OFFLINE CACHE]" if self._offline_mode else (f" | ACFT: {ac_plotted}" if self._aircraft else "")
         self._draw_badge(
             p,
             QPointF(8, 8),

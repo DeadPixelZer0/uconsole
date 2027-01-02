@@ -72,18 +72,26 @@ class DarkMeshTests(unittest.TestCase):
     def test_headless_widgets(self) -> None:
         os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
         from PyQt6.QtWidgets import QApplication
+        from holo_globe import HoloGlobeWidget
         from map_widget import TacticalMapWidget
+        from spectral_widget import NodeSigilWidget, SpectralCoreWidget
         from widgets import GnssSkyplotWidget, RfSparklineWidget, SnrBarGraphWidget, TacticalRadarWidget
 
         app = QApplication.instance() or QApplication([])
         m = TacticalMapWidget()
         m.set_self_position(27.1415, -80.2018, source_type="WIFI")
         r = TacticalRadarWidget()
+        h = HoloGlobeWidget()
+        h.set_self_position(27.1415, -80.2018, node_id="!14eb49b2")
+        sc = SpectralCoreWidget()
+        sc.ingest_packet({"from_id": "!14eb49b2", "portnum": "TEXT_MESSAGE_APP", "raw_hex": "0801"}, "pixl")
+        ns = NodeSigilWidget()
+        ns.set_seed("!14eb49b2")
         s = GnssSkyplotWidget()
         b = SnrBarGraphWidget()
         g = RfSparklineWidget()
         g.add_sample(-95, 7.5)
-        for w in (m, r, s, b, g):
+        for w in (m, r, h, sc, ns, s, b, g):
             w.resize(300, 300)
             w.grab()
         m.shutdown()

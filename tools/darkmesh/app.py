@@ -50,6 +50,7 @@ from PyQt6.QtWidgets import (
 
 from config_store import ProfileStore
 from gps_worker import GpsState, GpsWorker, format_dms, haversine_km_bearing
+from holo_globe import HoloGlobeWidget
 from map_widget import TacticalMapWidget
 from mesh_worker import (
     PRESET_NAMES,
@@ -58,8 +59,10 @@ from mesh_worker import (
     MeshWorker,
     generate_random_psk_b64,
 )
-from storage import MeshStorage
+from sky_worker import SkyWorker
 from sound_fx import CyberSoundFX
+from spectral_widget import NodeSigilWidget, SpectralCoreWidget
+from storage import MeshStorage
 from theme import COLORS, THEMES, apply_theme_palette
 from widgets import (
     GnssSkyplotWidget,
@@ -183,6 +186,9 @@ class DarkMeshWindow(QMainWindow):
         self.gnss_raw_paused = False
         self._loading_profile = False
         self.offgrid_mode = bool(self.profiles.get("offgrid_mode", False))
+        self.sky_overlay_enabled = bool(self.profiles.get("sky_overlay", True))
+        self.aircraft_list: list[dict[str, Any]] = []
+        self.iss_info: dict[str, Any] | None = None
         self.sfx = CyberSoundFX(enabled=bool(self.profiles.get("sfx_enabled", True)))
         self._known_node_ids: set[str] = set()
         self._initial_nodes_loaded = False
@@ -214,6 +220,13 @@ class DarkMeshWindow(QMainWindow):
         self.wifi_worker.lan_nodes_found.connect(self._on_lan_nodes_found)
         self.wifi_worker.action_feedback.connect(self._set_status)
         self.wifi_worker.start()
+
+        self.sky_worker = SkyWorker(enabled=self.sky_overlay_enabled, dist_nm=65)
+        self.sky_worker.set_offgrid(self.offgrid_mode)
+        if self.profiles.get("map_lat") is not None and self.profiles.get("map_lon") is not None:
+            self.sky_worker.set_center(float(self.profiles.get("map_lat")), float(self.profiles.get("map_lon")))
+        self.sky_worker.sky_updated.connect(self._on_sky_updated)
+        self.sky_worker.start()
 
         self.mesh_worker = MeshWorker(
             mode=str(self.profiles.get("mesh_mode", "tcp")),
@@ -247,7 +260,7 @@ class DarkMeshWindow(QMainWindow):
         if save:
             self.profiles.set("theme", theme_key)
         # Repaint custom QPainter widgets if already built
-        for attr in ("tactical_map", "radar", "skyplot", "snr_bars", "rf_sparkline"):
+        for attr in ("tactical_map", "radar", "holo_globe", "spectral_core", "node_sigil", "skyplot", "snr_bars", "rf_sparkline"):
             wdg = getattr(self, attr, None)
             if wdg is not None:
                 wdg.update()
@@ -299,6 +312,10 @@ class DarkMeshWindow(QMainWindow):
             self.input_fix_lon.setText(str(p.get("fixed_lon", "")))
 
             # Map & Radar prefs
+            self.sky_overlay_enabled = bool(p.get("sky_overlay", True))
+            self.btn_sky_toggle.blockSignals(True)
+            self.btn_sky_toggle.setChecked(self.sky_overlay_enabled)
+            self.btn_sky_toggle.blockSignals(False)
             self._set_map_mode(str(p.get("map_mode", "dark")), save=False)
             self._set_radar_range(float(p.get("radar_range_km", 10.0)), save=False)
             self.chk_sweep.setChecked(bool(p.get("radar_sweep", True)))
@@ -345,7 +362,7 @@ class DarkMeshWindow(QMainWindow):
             self.mqtt_map.setChecked(bool(p.get("mqtt_map", False)))
 
             # Last active page
-            last_tab = max(0, min(6, int(p.get("last_tab", 0))))
+            last_tab = max(0, min(7, int(p.get("last_tab", 0))))
             self._switch_page(last_tab, save=False)
         finally:
             self._loading_profile = False
@@ -367,13 +384,14 @@ class DarkMeshWindow(QMainWindow):
         mid.addWidget(self._build_cyber_rail())
 
         self.pages = QStackedWidget()
-        self.pages.addWidget(self._build_comms_page())    # 0
-        self.pages.addWidget(self._build_nodes_page())    # 1
-        self.pages.addWidget(self._build_map_page())      # 2
-        self.pages.addWidget(self._build_gnss_page())     # 3
-        self.pages.addWidget(self._build_wiretap_page())  # 4
-        self.pages.addWidget(self._build_wifi_page())     # 5
-        self.pages.addWidget(self._build_config_page())   # 6
+        self.pages.addWidget(self._build_comms_page())     # 0
+        self.pages.addWidget(self._build_nodes_page())     # 1
+        self.pages.addWidget(self._build_map_page())       # 2
+        self.pages.addWidget(self._build_gnss_page())      # 3
+        self.pages.addWidget(self._build_wiretap_page())   # 4
+        self.pages.addWidget(self._build_spectral_page())  # 5
+        self.pages.addWidget(self._build_wifi_page())      # 6
+        self.pages.addWidget(self._build_config_page())    # 7
 
         page_wrap = QWidget()
         pwl = QVBoxLayout(page_wrap)
@@ -413,19 +431,20 @@ class DarkMeshWindow(QMainWindow):
 
         items = [
             ("◈\nCOMMS", "Encrypted Mesh Chat (Ctrl+1)"),
-            ("◉\nNODES", "Mesh Directory & Telemetry (Ctrl+2)"),
-            ("⊕\nMAP", "Interactive Map & Radar (Ctrl+3)"),
+            ("◉\nNODES", "Mesh Directory & Cyber-Sigils (Ctrl+2)"),
+            ("⊕\nMAP", "Map, 3D Holo-Globe, SKY-MESH & Radar (Ctrl+3)"),
             ("◎\nGNSS", "USB GPS & Wi-Fi Location (Ctrl+4)"),
             ("▤\nTAP", "Live Packet Wiretap (Ctrl+5)"),
-            ("⚡\nWIFI", "uConsole Wi-Fi, mDNS & MQTT (Ctrl+6)"),
-            ("⚙\nCFG", "Profiles, Themes & Radio Config (Ctrl+7)"),
+            ("✦\nCORE", "Spectral Core RF Visualizer & Matrix Rain (Ctrl+6)"),
+            ("⚡\nWIFI", "uConsole Wi-Fi, mDNS & MQTT (Ctrl+7)"),
+            ("⚙\nCFG", "Profiles, Themes & Radio Config (Ctrl+8)"),
         ]
         for idx, (text, tip) in enumerate(items):
             b = QPushButton(text)
             b.setCheckable(True)
             b.setProperty("rail", True)
             b.setToolTip(tip)
-            b.setMinimumHeight(52)
+            b.setMinimumHeight(44)
             b.clicked.connect(lambda _c, i=idx: self._switch_page(i))
             self.rail_group.addButton(b, idx)
             self.rail_buttons.append(b)
@@ -454,7 +473,7 @@ class DarkMeshWindow(QMainWindow):
         return rail
 
     def _switch_page(self, idx: int, save: bool = True) -> None:
-        idx = max(0, min(6, int(idx)))
+        idx = max(0, min(7, int(idx)))
         self.pages.setCurrentIndex(idx)
         if 0 <= idx < len(self.rail_buttons):
             self.rail_buttons[idx].setChecked(True)
@@ -470,7 +489,7 @@ class DarkMeshWindow(QMainWindow):
 
         title = QLabel("DARKMESH")
         title.setObjectName("brandTitle")
-        ver = QLabel("// v2")
+        ver = QLabel("// v3")
         ver.setObjectName("brandVer")
         lay.addWidget(title)
         lay.addWidget(ver)
@@ -732,11 +751,18 @@ class DarkMeshWindow(QMainWindow):
         self.lbl_dossier_title.setObjectName("sectionTitle")
         rl.addWidget(self.lbl_dossier_title)
 
+        dos_top = QHBoxLayout()
+        dos_top.setSpacing(6)
+        self.node_sigil = NodeSigilWidget()
+        self.node_sigil.setToolTip("Unique procedural cyber-sigil hashed from node ID / public key")
+        dos_top.addWidget(self.node_sigil)
+
         self.node_detail = QPlainTextEdit()
         self.node_detail.setReadOnly(True)
-        self.node_detail.setMaximumHeight(130)
-        self.node_detail.setPlainText("Select any node in the directory to inspect telemetry or run RF probes.")
-        rl.addWidget(self.node_detail)
+        self.node_detail.setMaximumHeight(126)
+        self.node_detail.setPlainText("Select any node in the directory to inspect telemetry & cyber-sigil.")
+        dos_top.addWidget(self.node_detail, 1)
+        rl.addLayout(dos_top)
 
         act_grid = QGridLayout()
         act_grid.setSpacing(4)
@@ -789,12 +815,18 @@ class DarkMeshWindow(QMainWindow):
         mbar = QHBoxLayout()
         mbar.setSpacing(4)
         self._map_mode_btns: dict[str, QPushButton] = {}
-        for key, lbl in (("dark", "DARK MAP"), ("osm", "STREET"), ("sat", "SAT"), ("radar", "RADAR")):
+        for key, lbl in (("dark", "DARK"), ("osm", "STREET"), ("sat", "SAT"), ("radar", "RADAR"), ("holo", "HOLO 3D")):
             b = QPushButton(lbl)
             b.setCheckable(True)
             b.clicked.connect(lambda _c, k=key: self._set_map_mode(k))
             mbar.addWidget(b)
             self._map_mode_btns[key] = b
+
+        self.btn_sky_toggle = QPushButton("✈ SKY")
+        self.btn_sky_toggle.setCheckable(True)
+        self.btn_sky_toggle.setToolTip("Toggle SKY-MESH NORAD fusion (live ADS-B aircraft + ISS)")
+        self.btn_sky_toggle.clicked.connect(self._toggle_sky_overlay)
+        mbar.addWidget(self.btn_sky_toggle)
 
         mbar.addStretch(1)
 
@@ -818,8 +850,11 @@ class DarkMeshWindow(QMainWindow):
         self.tactical_map.node_clicked.connect(self._on_radar_node_clicked)
         self.radar = TacticalRadarWidget()
         self.radar.node_clicked.connect(self._on_radar_node_clicked)
+        self.holo_globe = HoloGlobeWidget()
+        self.holo_globe.node_clicked.connect(self._on_radar_node_clicked)
         self.map_stack.addWidget(self.tactical_map)
         self.map_stack.addWidget(self.radar)
+        self.map_stack.addWidget(self.holo_globe)
         sl.addWidget(self.map_stack, 1)
         lay.addWidget(scope_card, 3)
 
@@ -870,6 +905,10 @@ class DarkMeshWindow(QMainWindow):
         btn_bcast.setObjectName("cyanBtn")
         btn_bcast.clicked.connect(self._broadcast_gps_position)
         cl.addWidget(btn_bcast)
+
+        self.lbl_sky_status = QLabel("SKY-MESH: standby")
+        self.lbl_sky_status.setObjectName("dimLabel")
+        cl.addWidget(self.lbl_sky_status)
 
         lbl_tgt = QLabel("TARGET LOCK")
         lbl_tgt.setObjectName("sectionTitle")
@@ -1088,6 +1127,22 @@ class DarkMeshWindow(QMainWindow):
         hsplit.addWidget(self.wt_json)
         vsplit.addWidget(hsplit)
         vsplit.setSizes([280, 210])
+        return w
+
+    # ------------------------------------------------------------ Page 5: SPECTRAL CORE
+    def _build_spectral_page(self) -> QWidget:
+        w = QWidget()
+        lay = QVBoxLayout(w)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(5)
+
+        card = QFrame()
+        card.setObjectName("panelCardAccent")
+        cl = QVBoxLayout(card)
+        cl.setContentsMargins(4, 4, 4, 4)
+        self.spectral_core = SpectralCoreWidget()
+        cl.addWidget(self.spectral_core, 1)
+        lay.addWidget(card, 1)
         return w
 
     # ------------------------------------------------------------ Page 5: WIFI
@@ -1456,7 +1511,7 @@ class DarkMeshWindow(QMainWindow):
 
     # ------------------------------------------------------------ Shortcuts & Init
     def _bind_shortcuts(self) -> None:
-        for i in range(7):
+        for i in range(8):
             QShortcut(QKeySequence(f"Ctrl+{i + 1}"), self, activated=lambda idx=i: self._switch_page(idx))
         QShortcut(QKeySequence("F11"), self, activated=self._toggle_fullscreen)
         QShortcut(QKeySequence("Ctrl+G"), self, activated=self._broadcast_gps_position)
@@ -1595,8 +1650,9 @@ class DarkMeshWindow(QMainWindow):
         self.profiles.set("offgrid_mode", self.offgrid_mode)
         self._sync_offgrid_button()
 
-        # Offline map tiles + disable Wi-Fi geolocation in RF-only mode
+        # Offline map tiles + disable Wi-Fi geolocation & SKY-MESH in RF-only mode
         self.tactical_map.set_offline_mode(self.offgrid_mode)
+        self.sky_worker.set_offgrid(self.offgrid_mode)
         if self.offgrid_mode:
             self.gps_worker.set_wifi_fallback(False)
         else:
@@ -1620,6 +1676,7 @@ class DarkMeshWindow(QMainWindow):
         vis = self._visible_nodes()
         self.radar.set_nodes(vis)
         self.tactical_map.set_nodes(vis)
+        self.holo_globe.set_nodes(vis)
         self._refresh_nodes_table()
         self._refresh_chat_lists()
         self.rail_buttons[1].setText(f"◉\n{len(vis)} ND")
@@ -1711,6 +1768,7 @@ class DarkMeshWindow(QMainWindow):
             self.cfg_role.setCurrentText(role)
 
         self.radar.set_self_position(self.gps_state.lat, self.gps_state.lon, self.gps_state.track_deg, node_id=nid)
+        self.holo_globe.set_self_position(self.gps_state.lat, self.gps_state.lon, node_id=nid)
         self.tactical_map.set_self_position(
             self.gps_state.lat,
             self.gps_state.lon,
@@ -1818,6 +1876,7 @@ class DarkMeshWindow(QMainWindow):
         self._refresh_chat_lists()
         self.radar.set_nodes(vis)
         self.tactical_map.set_nodes(vis)
+        self.holo_globe.set_nodes(vis)
         self.rail_buttons[1].setText(f"◉\n{len(vis)} ND")
         if self.selected_node_id and self.selected_node_id in nodes:
             self._update_node_inspector(self.selected_node_id)
@@ -1883,6 +1942,9 @@ class DarkMeshWindow(QMainWindow):
         self.snr_bars.set_satellites(state.satellites)
         nid = str(self.radio_info.get("my_node_id", ""))
         self.radar.set_self_position(state.lat, state.lon, state.track_deg, node_id=nid)
+        self.holo_globe.set_self_position(state.lat, state.lon, node_id=nid)
+        if state.lat is not None and state.lon is not None:
+            self.sky_worker.set_center(state.lat, state.lon)
         self.tactical_map.set_self_position(
             state.lat,
             state.lon,
@@ -2032,12 +2094,37 @@ class DarkMeshWindow(QMainWindow):
     def _on_packet_received(self, pkt: dict[str, Any]) -> None:
         self.rx_count += 1
         self.rf_sparkline.add_sample(pkt.get("rssi"), pkt.get("snr"))
+        fid = str(pkt.get("from_id") or "")
+        nd = self.nodes.get(fid) or {}
+        sname = nd.get("short_name") or nd.get("long_name") or fid
+        self.spectral_core.ingest_packet(pkt, sender_name=sname)
+        self.holo_globe.fire_signal_arc(fid, portnum=str(pkt.get("portnum") or ""))
         self.storage.save_packet(pkt)
         self.packets.append(pkt)
         if len(self.packets) > 400:
             self.packets = self.packets[-400:]
         if not self.wiretap_paused:
             self._refresh_wiretap_table(auto_scroll=True)
+
+    def _on_sky_updated(self, aircraft: list[dict[str, Any]], iss: dict[str, Any] | None) -> None:
+        self.aircraft_list = aircraft
+        self.iss_info = iss
+        self.tactical_map.set_sky_data(aircraft, iss)
+        self.radar.set_sky_data(aircraft, iss)
+        self.holo_globe.set_sky_data(aircraft, iss)
+        if self.offgrid_mode:
+            self.lbl_sky_status.setText("SKY-MESH: paused (RF ONLY)")
+        elif not self.sky_overlay_enabled:
+            self.lbl_sky_status.setText("SKY-MESH: off")
+        else:
+            iss_s = f" · ISS {iss['lat']:.1f},{iss['lon']:.1f}" if iss else ""
+            self.lbl_sky_status.setText(f"SKY-MESH: ✈ {len(aircraft)} acft{iss_s}")
+
+    def _toggle_sky_overlay(self) -> None:
+        self.sky_overlay_enabled = bool(self.btn_sky_toggle.isChecked())
+        self.profiles.set("sky_overlay", self.sky_overlay_enabled)
+        self.sky_worker.set_enabled(self.sky_overlay_enabled)
+        self._set_status("ok" if self.sky_overlay_enabled else "info", f"SKY-MESH air+space fusion {'ON' if self.sky_overlay_enabled else 'OFF'}")
 
     def _on_traceroute_received(self, text: str) -> None:
         self.traceroute_log.appendPlainText(f"[{_fmt_time(time.time())}] {text}\n")
@@ -2415,6 +2502,7 @@ class DarkMeshWindow(QMainWindow):
             self.selected_node_id = nid
             self._update_node_inspector(nid)
             self.radar.set_selected_node(nid)
+            self.holo_globe.set_selected_node(nid)
             self.tactical_map.set_selected_node(nid, center=False)
 
     def _on_radar_node_clicked(self, nid: str) -> None:
@@ -2426,6 +2514,7 @@ class DarkMeshWindow(QMainWindow):
         if not nd:
             return
         self.lbl_dossier_title.setText(f"DOSSIER  ▸  [{nd['short_name']}] {nd['id']}")
+        self.node_sigil.set_seed(f"{nd['id']}:{nd['long_name']}")
         pos_s = "No GPS fix"
         vec_s = ""
         if nd.get("lat") is not None and nd.get("lon") is not None:
@@ -2452,6 +2541,9 @@ class DarkMeshWindow(QMainWindow):
         if mode == "radar":
             self.map_stack.setCurrentIndex(1)
             self.radar_ctrl_box.setVisible(True)
+        elif mode == "holo":
+            self.map_stack.setCurrentIndex(2)
+            self.radar_ctrl_box.setVisible(False)
         else:
             self.tactical_map.set_layer(mode)
             self.map_stack.setCurrentIndex(0)
@@ -2460,14 +2552,24 @@ class DarkMeshWindow(QMainWindow):
             self.profiles.set("map_mode", mode)
 
     def _map_zoom_in(self) -> None:
+        if self.map_stack.currentIndex() == 2:
+            self.holo_globe.zoom_in()
+            return
         self.tactical_map.zoom_in()
         self.profiles.set("map_zoom", self.tactical_map._zoom)
 
     def _map_zoom_out(self) -> None:
+        if self.map_stack.currentIndex() == 2:
+            self.holo_globe.zoom_out()
+            return
         self.tactical_map.zoom_out()
         self.profiles.set("map_zoom", self.tactical_map._zoom)
 
     def _center_map_on_me(self) -> None:
+        if self.map_stack.currentIndex() == 2:
+            if not self.holo_globe.center_on_me():
+                self._set_status("warn", "No active location fix yet")
+            return
         if not self.tactical_map.center_on_me():
             self._set_status("warn", "No active location fix to center on yet")
 
@@ -2782,9 +2884,11 @@ class DarkMeshWindow(QMainWindow):
                 }
             )
         self.tactical_map.shutdown()
+        self.sky_worker.stop()
         self.gps_worker.stop()
         self.wifi_worker.stop()
         self.mesh_worker.stop()
+        self.sky_worker.wait(1500)
         self.gps_worker.wait(1500)
         self.wifi_worker.wait(1500)
         self.mesh_worker.wait(1500)
