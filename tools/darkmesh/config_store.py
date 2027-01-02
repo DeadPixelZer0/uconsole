@@ -39,6 +39,18 @@ DEFAULT_PROFILE: dict[str, Any] = {
     "wifi_loc_fallback": True,
     "fixed_lat": "",
     "fixed_lon": "",
+    # SHADOW AI (Offline Ollama LoRa Responder)
+    "ai_enabled": False,
+    "ai_scope": "dm_and_ch",  # dm_only | dm_and_ch | all_dm
+    "ai_trigger": "@ai",
+    "ai_url": "http://127.0.0.1:11434",
+    "ai_model": "qwen2.5:0.5b",
+    "ai_cooldown": 15,
+    "ai_system_prompt": (
+        "You are SHADOW AI, a concise off-grid tactical radio assistant running locally on a ClockworkPi uConsole "
+        "over Meshtastic LoRa. Reply in plain text ONLY (no markdown, no asterisks, no emojis). "
+        "Keep every reply under 175 characters (1 to 2 crisp sentences max) so it fits in a single LoRa packet."
+    ),
     # Hardware & Daemon Links
     "mesh_mode": "tcp",
     "mesh_host": "127.0.0.1",

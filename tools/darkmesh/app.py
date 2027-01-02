@@ -48,6 +48,7 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
+from ai_worker import DEFAULT_SYSTEM_PROMPT, ShadowAiWorker
 from config_store import ProfileStore
 from gps_worker import GpsState, GpsWorker, format_dms, haversine_km_bearing
 from holo_globe import HoloGlobeWidget
@@ -228,6 +229,18 @@ class DarkMeshWindow(QMainWindow):
         self.sky_worker.sky_updated.connect(self._on_sky_updated)
         self.sky_worker.start()
 
+        self.ai_worker = ShadowAiWorker(
+            base_url=str(self.profiles.get("ai_url", "http://127.0.0.1:11434")),
+            model=str(self.profiles.get("ai_model", "qwen2.5:0.5b")),
+            system_prompt=str(self.profiles.get("ai_system_prompt", DEFAULT_SYSTEM_PROMPT)),
+        )
+        self.ai_worker.cooldown_secs = float(self.profiles.get("ai_cooldown", 15))
+        self.ai_worker.status_changed.connect(self._on_ai_status_changed)
+        self.ai_worker.thinking_changed.connect(self._on_ai_thinking_changed)
+        self.ai_worker.reply_ready.connect(self._on_ai_reply_ready)
+        self.ai_worker.log_event.connect(self._on_ai_log)
+        self.ai_worker.start()
+
         self.mesh_worker = MeshWorker(
             mode=str(self.profiles.get("mesh_mode", "tcp")),
             host=str(self.profiles.get("mesh_host", "127.0.0.1")),
@@ -360,6 +373,26 @@ class DarkMeshWindow(QMainWindow):
             self.mqtt_enc.setChecked(bool(p.get("mqtt_enc", True)))
             self.mqtt_tls.setChecked(bool(p.get("mqtt_tls", False)))
             self.mqtt_map.setChecked(bool(p.get("mqtt_map", False)))
+
+            # SHADOW AI prefs
+            ai_on = bool(p.get("ai_enabled", False))
+            self.ai_chk_enable.setChecked(ai_on)
+            self.btn_ai_quick.blockSignals(True)
+            self.btn_ai_quick.setChecked(ai_on)
+            self.btn_ai_quick.setText("AI AUTO-REPLY: ON" if ai_on else "AI AUTO-REPLY: OFF")
+            self.btn_ai_quick.blockSignals(False)
+            scope_key = str(p.get("ai_scope", "dm_and_ch"))
+            sidx = self.ai_scope_combo.findData(scope_key)
+            if sidx >= 0:
+                self.ai_scope_combo.setCurrentIndex(sidx)
+            self.ai_trigger_input.setText(str(p.get("ai_trigger", "@ai")))
+            self.ai_url_input.setText(str(p.get("ai_url", "http://127.0.0.1:11434")))
+            self.ai_cooldown_spin.setValue(int(p.get("ai_cooldown", 15)))
+            self.ai_sys_prompt.setPlainText(str(p.get("ai_system_prompt", DEFAULT_SYSTEM_PROMPT)))
+            saved_model = str(p.get("ai_model", "qwen2.5:0.5b"))
+            if self.ai_model_combo.findText(saved_model) < 0 and saved_model:
+                self.ai_model_combo.addItem(saved_model)
+            self.ai_model_combo.setCurrentText(saved_model)
 
             # Last active page
             last_tab = max(0, min(7, int(p.get("last_tab", 0))))
@@ -1129,20 +1162,166 @@ class DarkMeshWindow(QMainWindow):
         vsplit.setSizes([280, 210])
         return w
 
-    # ------------------------------------------------------------ Page 5: SPECTRAL CORE
+    # ------------------------------------------------------------ Page 5: SPECTRAL CORE + SHADOW AI
     def _build_spectral_page(self) -> QWidget:
         w = QWidget()
         lay = QVBoxLayout(w)
         lay.setContentsMargins(0, 0, 0, 0)
         lay.setSpacing(5)
 
-        card = QFrame()
-        card.setObjectName("panelCardAccent")
-        cl = QVBoxLayout(card)
-        cl.setContentsMargins(4, 4, 4, 4)
+        # Top mode switcher bar
+        bar = QFrame()
+        bar.setObjectName("panelCard")
+        bl = QHBoxLayout(bar)
+        bl.setContentsMargins(7, 4, 7, 4)
+        bl.setSpacing(5)
+
+        self.btn_core_matrix = QPushButton("✦ SPECTRAL MATRIX")
+        self.btn_core_matrix.setCheckable(True)
+        self.btn_core_matrix.setChecked(True)
+        self.btn_core_matrix.clicked.connect(lambda: self._set_core_mode(0))
+
+        self.btn_core_ai = QPushButton("◈ SHADOW AI (OFFLINE LLM)")
+        self.btn_core_ai.setCheckable(True)
+        self.btn_core_ai.clicked.connect(lambda: self._set_core_mode(1))
+
+        bl.addWidget(self.btn_core_matrix)
+        bl.addWidget(self.btn_core_ai)
+        bl.addStretch(1)
+
+        self.pill_ai_state = QLabel("● AI: PROBING...")
+        _set_pill(self.pill_ai_state, "info", "● AI: PROBING...")
+        bl.addWidget(self.pill_ai_state)
+
+        self.btn_ai_quick = QPushButton("AI AUTO-REPLY: OFF")
+        self.btn_ai_quick.setCheckable(True)
+        self.btn_ai_quick.setToolTip("Toggle automatic offline Ollama responses to @ai mesh messages")
+        self.btn_ai_quick.clicked.connect(self._toggle_ai_quick)
+        bl.addWidget(self.btn_ai_quick)
+        lay.addWidget(bar)
+
+        self.core_stack = QStackedWidget()
+
+        # Subpage 0: Living Spectral RF Matrix
+        mcard = QFrame()
+        mcard.setObjectName("panelCardAccent")
+        mcl = QVBoxLayout(mcard)
+        mcl.setContentsMargins(4, 4, 4, 4)
         self.spectral_core = SpectralCoreWidget()
-        cl.addWidget(self.spectral_core, 1)
-        lay.addWidget(card, 1)
+        mcl.addWidget(self.spectral_core, 1)
+        self.core_stack.addWidget(mcard)
+
+        # Subpage 1: SHADOW AI Offline Neural Relay Console
+        ai_wrap = QWidget()
+        ail = QHBoxLayout(ai_wrap)
+        ail.setContentsMargins(0, 0, 0, 0)
+        ail.setSpacing(6)
+
+        # Left: Neural transcript + local prompt tester
+        ai_left = QFrame()
+        ai_left.setObjectName("panelCardAccent")
+        allay = QVBoxLayout(ai_left)
+        allay.setContentsMargins(8, 7, 8, 7)
+        allay.setSpacing(5)
+
+        ahdr = QHBoxLayout()
+        lbl_at = QLabel("SHADOW AI  //  OFFLINE NEURAL RELAY CONSOLE")
+        lbl_at.setObjectName("sectionTitle")
+        ahdr.addWidget(lbl_at, 1)
+        self.lbl_ai_thinking = QLabel("STANDBY")
+        self.lbl_ai_thinking.setObjectName("dimLabel")
+        ahdr.addWidget(self.lbl_ai_thinking)
+        btn_clr_ai = QPushButton("CLEAR")
+        btn_clr_ai.clicked.connect(lambda: self.ai_log_view.clear())
+        ahdr.addWidget(btn_clr_ai)
+        allay.addLayout(ahdr)
+
+        self.ai_log_view = QTextBrowser()
+        self.ai_log_view.setOpenExternalLinks(False)
+        self.ai_log_view.setHtml(
+            f"<div style='color:{COLORS['text_muted']};padding:14px;'>"
+            f"◈ SHADOW AI READY — 100% OFFLINE LOCAL OLLAMA ENGINE ◈<br>"
+            f"<span style='font-size:10px;'>Ask anything locally below, or enable AUTO-REPLY so nearby LoRa nodes can query <b>@ai &lt;question&gt;</b> over pure RF.</span></div>"
+        )
+        allay.addWidget(self.ai_log_view, 1)
+
+        aprompt = QHBoxLayout()
+        aprompt.setSpacing(5)
+        self.ai_local_input = QLineEdit()
+        self.ai_local_input.setPlaceholderText("Ask SHADOW AI offline... (Enter = local test)")
+        self.ai_local_input.returnPressed.connect(lambda: self._run_local_ai_prompt(broadcast=False))
+        btn_ask_local = QPushButton("ASK OFFLINE")
+        btn_ask_local.setObjectName("cyanBtn")
+        btn_ask_local.clicked.connect(lambda: self._run_local_ai_prompt(broadcast=False))
+        btn_ask_tx = QPushButton("ASK + TX MESH")
+        btn_ask_tx.setObjectName("primaryBtn")
+        btn_ask_tx.setToolTip("Generate an offline AI answer and transmit it to the active chat channel/DM")
+        btn_ask_tx.clicked.connect(lambda: self._run_local_ai_prompt(broadcast=True))
+        aprompt.addWidget(self.ai_local_input, 1)
+        aprompt.addWidget(btn_ask_local)
+        aprompt.addWidget(btn_ask_tx)
+        allay.addLayout(aprompt)
+        ail.addWidget(ai_left, 3)
+
+        # Right: SHADOW AI Config Card
+        ai_right = QFrame()
+        ai_right.setObjectName("panelCard")
+        ai_right.setMinimumWidth(290)
+        ai_right.setMaximumWidth(370)
+        arl = QFormLayout(ai_right)
+        arl.setAlignment(Qt.AlignmentFlag.AlignTop)
+        arl.setContentsMargins(9, 8, 9, 8)
+        arl.setSpacing(6)
+
+        lbl_acfg = QLabel("NEURAL RELAY SETTINGS")
+        lbl_acfg.setObjectName("sectionTitle")
+        arl.addRow(lbl_acfg)
+
+        self.ai_chk_enable = QCheckBox("Enable Auto-Reply on Mesh")
+        self.ai_chk_enable.toggled.connect(self._on_ai_enable_chk)
+        arl.addRow("", self.ai_chk_enable)
+
+        self.ai_scope_combo = QComboBox()
+        self.ai_scope_combo.addItem("DM + Channels (@ai)", "dm_and_ch")
+        self.ai_scope_combo.addItem("DMs Only (@ai)", "dm_only")
+        self.ai_scope_combo.addItem("All DMs (no prefix)", "all_dm")
+        arl.addRow("Trigger Scope:", self.ai_scope_combo)
+
+        trig_row = QHBoxLayout()
+        self.ai_trigger_input = QLineEdit("@ai")
+        self.ai_cooldown_spin = QSpinBox()
+        self.ai_cooldown_spin.setRange(3, 300)
+        self.ai_cooldown_spin.setSuffix("s cd")
+        trig_row.addWidget(self.ai_trigger_input, 1)
+        trig_row.addWidget(self.ai_cooldown_spin)
+        arl.addRow("Prefix / CD:", trig_row)
+
+        mod_row = QHBoxLayout()
+        self.ai_model_combo = QComboBox()
+        self.ai_model_combo.setEditable(True)
+        btn_ref_mod = QPushButton("⟳")
+        btn_ref_mod.setMaximumWidth(30)
+        btn_ref_mod.setToolTip("Refresh local Ollama models")
+        btn_ref_mod.clicked.connect(lambda: self.ai_worker.request_probe())
+        mod_row.addWidget(self.ai_model_combo, 1)
+        mod_row.addWidget(btn_ref_mod)
+        arl.addRow("Ollama Model:", mod_row)
+
+        self.ai_url_input = QLineEdit("http://127.0.0.1:11434")
+        arl.addRow("Ollama URL:", self.ai_url_input)
+
+        self.ai_sys_prompt = QPlainTextEdit()
+        self.ai_sys_prompt.setMaximumHeight(95)
+        arl.addRow("Persona:", self.ai_sys_prompt)
+
+        btn_save_ai = QPushButton("SAVE AI CONFIG")
+        btn_save_ai.setObjectName("primaryBtn")
+        btn_save_ai.clicked.connect(self._save_ai_config)
+        arl.addRow(btn_save_ai)
+
+        ail.addWidget(ai_right, 2)
+        self.core_stack.addWidget(ai_wrap)
+        lay.addWidget(self.core_stack, 1)
         return w
 
     # ------------------------------------------------------------ Page 5: WIFI
@@ -2057,6 +2236,9 @@ class DarkMeshWindow(QMainWindow):
             else:
                 self.sfx.play("rx_msg")
 
+            # SHADOW AI automatic offline responder check
+            self._maybe_trigger_shadow_ai(msg, sender_name)
+
         self.storage.save_message(
             chat_key=msg["chat_key"],
             direction=msg["direction"],
@@ -2125,6 +2307,180 @@ class DarkMeshWindow(QMainWindow):
         self.profiles.set("sky_overlay", self.sky_overlay_enabled)
         self.sky_worker.set_enabled(self.sky_overlay_enabled)
         self._set_status("ok" if self.sky_overlay_enabled else "info", f"SKY-MESH air+space fusion {'ON' if self.sky_overlay_enabled else 'OFF'}")
+
+    # ------------------------------------------------------------ SHADOW AI Handlers
+    def _set_core_mode(self, idx: int) -> None:
+        self.core_stack.setCurrentIndex(idx)
+        self.btn_core_matrix.setChecked(idx == 0)
+        self.btn_core_ai.setChecked(idx == 1)
+
+    def _toggle_ai_quick(self) -> None:
+        on = bool(self.btn_ai_quick.isChecked())
+        self.ai_chk_enable.setChecked(on)
+
+    def _on_ai_enable_chk(self, on: bool) -> None:
+        self.btn_ai_quick.blockSignals(True)
+        self.btn_ai_quick.setChecked(on)
+        self.btn_ai_quick.setText("AI AUTO-REPLY: ON" if on else "AI AUTO-REPLY: OFF")
+        self.btn_ai_quick.blockSignals(False)
+        if not self._loading_profile:
+            self.profiles.set("ai_enabled", on)
+            self._set_status("ok" if on else "info", f"SHADOW AI mesh auto-responder {'ENABLED' if on else 'DISABLED'}")
+
+    def _save_ai_config(self) -> None:
+        vals = {
+            "ai_enabled": self.ai_chk_enable.isChecked(),
+            "ai_scope": str(self.ai_scope_combo.currentData() or "dm_and_ch"),
+            "ai_trigger": self.ai_trigger_input.text().strip() or "@ai",
+            "ai_url": self.ai_url_input.text().strip() or "http://127.0.0.1:11434",
+            "ai_model": self.ai_model_combo.currentText().strip() or "qwen2.5:0.5b",
+            "ai_cooldown": int(self.ai_cooldown_spin.value()),
+            "ai_system_prompt": self.ai_sys_prompt.toPlainText().strip() or DEFAULT_SYSTEM_PROMPT,
+        }
+        self.profiles.update(vals)
+        self.ai_worker.configure(vals["ai_url"], vals["ai_model"], vals["ai_system_prompt"], vals["ai_cooldown"])
+        self.ai_worker.request_probe()
+        self._set_status("ok", f"Saved SHADOW AI config ({vals['ai_model']} · {vals['ai_trigger']})")
+
+    def _on_ai_status_changed(self, online: bool, models: list[str]) -> None:
+        if online:
+            cur = self.ai_model_combo.currentText().strip() or str(self.profiles.get("ai_model", "qwen2.5:0.5b"))
+            self.ai_model_combo.blockSignals(True)
+            self.ai_model_combo.clear()
+            for m in models:
+                self.ai_model_combo.addItem(m)
+            if cur and self.ai_model_combo.findText(cur) < 0:
+                self.ai_model_combo.addItem(cur)
+            if cur:
+                self.ai_model_combo.setCurrentText(cur)
+            elif models:
+                self.ai_model_combo.setCurrentIndex(0)
+            self.ai_model_combo.blockSignals(False)
+            active_m = self.ai_model_combo.currentText()
+            self.ai_worker.model = active_m
+            _set_pill(self.pill_ai_state, "ok", f"● OLLAMA: {active_m}")
+        else:
+            _set_pill(self.pill_ai_state, "err", "● OLLAMA: OFFLINE")
+
+    def _on_ai_thinking_changed(self, thinking: bool, label: str) -> None:
+        self.lbl_ai_thinking.setText(label)
+        if thinking:
+            _set_pill(self.pill_ai_state, "warn", f"● {label[:26]}")
+            self.spectral_core.ingest_packet(
+                {"from_id": "SHADOW_AI", "portnum": "TEXT_MESSAGE_APP", "raw_hex": "a154a10ff11a"},
+                sender_name="SHADOW AI",
+            )
+        else:
+            _set_pill(self.pill_ai_state, "ok", f"● OLLAMA: {self.ai_worker.model}")
+
+    def _on_ai_log(self, level: str, text: str) -> None:
+        self._set_status(level, text)
+        self.ai_log_view.append(
+            f"<div style='color:{COLORS['amber']};font-size:10px;'>[{_fmt_time(time.time())}] {html.escape(text)}</div>"
+        )
+
+    def _ai_context_note(self) -> str:
+        return (
+            f"Node={self.radio_info.get('short_name', 'NODE')}, "
+            f"Region={self.radio_info.get('region', 'US')}, "
+            f"Mode={'RF-ONLY' if self.offgrid_mode else 'RF+WIFI'}, "
+            f"Nodes={len(self._visible_nodes())}, "
+            f"Batt={self._read_uconsole_batt()}, "
+            f"UTC={datetime.now(timezone.utc).strftime('%H:%M')}"
+        )
+
+    def _run_local_ai_prompt(self, broadcast: bool = False) -> None:
+        prompt = self.ai_local_input.text().strip()
+        if not prompt:
+            return
+        self.ai_local_input.clear()
+        if self.current_chat_key.startswith("ch:"):
+            ch_idx = int(self.current_chat_key.split(":")[1])
+            dest = "^all"
+        else:
+            ch_idx = 0
+            dest = self.current_chat_key.split(":", 1)[1]
+        self.ai_worker.submit_prompt(
+            prompt=prompt,
+            source="local",
+            sender_id="LOCAL",
+            sender_name=str(self.radio_info.get("short_name") or "LOCAL"),
+            destination=dest,
+            channel=ch_idx,
+            broadcast_mesh=broadcast,
+            context_note=self._ai_context_note(),
+        )
+
+    def _maybe_trigger_shadow_ai(self, msg: dict[str, Any], sender_name: str) -> None:
+        if not self.ai_chk_enable.isChecked():
+            return
+        sid = str(msg.get("sender_id") or "")
+        if not sid or sid == self.radio_info.get("my_node_id"):
+            return
+        text = str(msg.get("text") or "").strip()
+        if not text or text.startswith("[AI]"):
+            return
+
+        is_dm = str(msg.get("chat_key", "")).startswith("dm:")
+        scope = str(self.ai_scope_combo.currentData() or "dm_and_ch")
+        trig = (self.ai_trigger_input.text().strip() or "@ai").lower()
+        low = text.lower()
+
+        prompt = ""
+        if low.startswith(trig):
+            prompt = text[len(trig) :].strip(" :,-")
+        elif low.startswith("!ai"):
+            prompt = text[3:].strip(" :,-")
+        elif scope == "all_dm" and is_dm:
+            prompt = text
+        else:
+            return
+
+        if scope == "dm_only" and not is_dm:
+            return
+        if not prompt:
+            prompt = "Give a brief status greeting."
+
+        dest = sid if is_dm else "^all"
+        ch = 0 if is_dm else int(msg.get("channel", 0))
+        self.ai_worker.submit_prompt(
+            prompt=prompt,
+            source="mesh",
+            sender_id=sid,
+            sender_name=sender_name,
+            destination=dest,
+            channel=ch,
+            broadcast_mesh=True,
+            context_note=self._ai_context_note(),
+        )
+
+    def _on_ai_reply_ready(self, res: dict[str, Any]) -> None:
+        ts = _fmt_time(time.time())
+        sender = html.escape(str(res.get("sender_name") or "LOCAL"))
+        prompt = html.escape(str(res.get("prompt") or ""))
+        reply = str(res.get("reply") or "")
+        elapsed = float(res.get("elapsed") or 0.0)
+        bcast = bool(res.get("broadcast_mesh"))
+        tag = f"TX -> {res.get('destination')} ch{res.get('channel')}" if bcast else "LOCAL ONLY"
+        card = (
+            f"<div style='margin:5px 2px;padding:6px 9px;border-left:3px solid {COLORS['purple']};background:{COLORS['bg_panel']};'>"
+            f"<span style='color:{COLORS['cyan']};font-weight:bold;'>◂ {sender}</span> "
+            f"<span style='color:{COLORS['text_muted']};font-size:10px;'>{ts} · {elapsed:.1f}s · {tag}</span><br>"
+            f"<span style='color:{COLORS['text_dim']};'>Q: {prompt}</span><br>"
+            f"<span style='color:{COLORS['text']};font-weight:bold;'>AI: {html.escape(reply)}</span></div>"
+        )
+        self.ai_log_view.append(card)
+        self.sfx.play("lock")
+
+        if bcast:
+            tx_text = f"[AI] {reply}"[:220]
+            self.mesh_worker.enqueue(
+                "send_text",
+                text=tx_text,
+                destination=str(res.get("destination") or "^all"),
+                channel=int(res.get("channel") or 0),
+                want_ack=False,
+            )
 
     def _on_traceroute_received(self, text: str) -> None:
         self.traceroute_log.appendPlainText(f"[{_fmt_time(time.time())}] {text}\n")
@@ -2884,10 +3240,12 @@ class DarkMeshWindow(QMainWindow):
                 }
             )
         self.tactical_map.shutdown()
+        self.ai_worker.stop()
         self.sky_worker.stop()
         self.gps_worker.stop()
         self.wifi_worker.stop()
         self.mesh_worker.stop()
+        self.ai_worker.wait(1500)
         self.sky_worker.wait(1500)
         self.gps_worker.wait(1500)
         self.wifi_worker.wait(1500)

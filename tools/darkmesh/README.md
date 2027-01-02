@@ -17,11 +17,13 @@ Cyberdeck-styled PyQt6 **Meshtastic LoRa + USB GNSS + Wi-Fi** desktop console bu
 - **Operator Profiles & Full Persistence** (`~/.local/share/darkmesh/profiles.json`): remembers identity, LoRa region/preset/TX power, MQTT bridge settings, Wi-Fi/hardware links, location fallback/pin, map layer/center/zoom, radar range, and theme across restarts
 - **`COMMS` (`Ctrl+1`)**: Encrypted Channel & Direct Message chat, ACK tracking, `+LOC` coordinate insert, SQLite history (`~/.local/share/darkmesh/darkmesh.db`)
 - **`NODES` (`Ctrl+2`)**: Mesh KPI strip, signal quality bars (`▂▄▆█`), distance/bearing, RF sparkline, 1-click Traceroute / Request Position / Request Telemetry
-- **`MAP` (`Ctrl+3`)**: Interactive offline-cached Web Mercator maps (**Dark Map**, **Street**, **Satellite**) + 1-click toggle to the animated **Polar Radar Scope**, `CENTER ME`, `FIT NODES`, clickable node targets
+- **`MAP` (`Ctrl+3`)**: Interactive offline-cached Web Mercator maps (**Dark Map**, **Street**, **Satellite**), **HOLO 3D** wireframe holographic globe with live ballistic signal arcs, **SKY-MESH** live ADS-B aircraft & ISS fusion (`✈ SKY`), plus 1-click toggle to the animated **Polar Radar Scope**
 - **`GNSS` (`Ctrl+4`)**: Multi-constellation satellite skyplot, C/N0 SNR bar chart, Maidenhead grid square, live `gpsd`/NMEA stream, automatic Wi-Fi location fallback, and Fixed Pin override
 - **`TAP` (`Ctrl+5`)**: Real-time LoRa packet sniffer with portnum filtering, classic Hex + ASCII payload dump, decoded Protobuf JSON inspector, and JSON export
-- **`WIFI` (`Ctrl+6`)**: Built-in `nmcli` Wi-Fi scanner/connector, mDNS LAN Meshtastic node discovery, and **Meshtastic MQTT-over-Wi-Fi Bridge** configuration
-- **`CFG` (`Ctrl+7`)**: Profile switcher, live theme picker, LoRa region switcher (defaults to `US`, switchable to any Meshtastic region), Long/Short Name + Role editor (also accessible from the top bar callsign badge), AES-256 channel manager with 256-bit key generator, and 1-click **USB Dongle Auto-Detect**
+- **`CORE` (`Ctrl+6`)**: **Spectral Core** living RF oscilloscope + Matrix hex rain + packet shockwaves + uConsole CM4 temp/battery HUD, plus **`SHADOW AI`** offline Ollama LLM mesh responder (`@ai` / `!ai`)
+- **`WIFI` (`Ctrl+7`)**: Built-in `nmcli` Wi-Fi scanner/connector, mDNS LAN Meshtastic node discovery, and **Meshtastic MQTT-over-Wi-Fi Bridge** configuration
+- **`CFG` (`Ctrl+8`)**: Profile switcher, live theme picker, LoRa region switcher (defaults to `US`, switchable to any Meshtastic region), Long/Short Name + Role editor (also accessible from the top bar callsign badge), AES-256 channel manager with 256-bit key generator, and 1-click **USB Dongle Auto-Detect**
+- **Top HUD Controls**: 1-click **`RF ONLY` ↔ `RF + WIFI`** off-grid toggle, **`⟳ DETECT`** USB dongle auto-detect, **`⊕ TX POS`**, tactical **Quick-Macro Bar** with watchword alerts, procedural **Node Cyber-Sigils**, and synthesized cyberdeck **Sound FX** (`♪ SFX`)
 
 ## Installation
 
